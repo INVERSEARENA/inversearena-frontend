@@ -20,6 +20,7 @@ import { metricsMiddleware } from "./middleware/metrics";
 import { queryBudgetMiddleware } from "./middleware/queryBudgetMiddleware";
 import { maintenanceGuard } from "./middleware/maintenance";
 import { privateNoStore } from "./middleware/cachePolicy";
+import { responseCompression } from "./middleware/responseCompression";
 import {
   ApiKeyAuthProvider,
   requireAdmin,
@@ -157,6 +158,9 @@ export function createApp(deps: AppDependencies): express.Application {
     }),
   );
   app.use(express.json());
+  // JSON bodies over the size threshold. SSE routes are excluded inside the
+  // middleware so event frames are not buffered by a compressor (#1767).
+  app.use(responseCompression);
   app.use(requestLogger);
   app.use(requestContextMiddleware);
   app.use(metricsMiddleware);
@@ -186,12 +190,15 @@ export function createApp(deps: AppDependencies): express.Application {
       ]);
 
       const breakerStats = deps.paymentService.getSorobanBreakerStats();
+      const protocol = await checkRpcProtocolSupport();
+      const unhealthy = (breakerStats.isOpen && !breakerStats.reportOnly) || !protocol.ok;
 
-      res.status(200).json({
-        status: "ready",
+      res.status(unhealthy ? 503 : 200).json({
+        status: unhealthy ? "not_ready" : "ready",
         database: dbResult,
         redis: redisResult,
         sorobanCircuitBreaker: breakerStats,
+        rpcProtocol: protocol,
       });
     } catch (error) {
       res.status(503).json({

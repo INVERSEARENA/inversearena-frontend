@@ -13,8 +13,8 @@ End-to-end reference for building, deploying, and running the InverseArena stack
 | Tool | Purpose | Install |
 |------|---------|---------|
 | **Node 20.20.2** | Backend + frontend | [nodejs.org](https://nodejs.org) |
-| **Rust 1.82.0** | Soroban contract builds | `rustup toolchain install 1.82.0` |
-| **WASM targets** | Cross-compile contracts | `rustup target add wasm32-unknown-unknown wasm32v1-none --toolchain 1.82.0` |
+| **Rust 1.96.0** | Soroban contract builds | `rustup toolchain install 1.96.0` |
+| **WASM targets** | Cross-compile contracts | `rustup target add wasm32-unknown-unknown wasm32v1-none --toolchain 1.96.0` |
 | **Stellar CLI 22.6.0** | Build / deploy contracts | `cargo install --locked stellar-cli@22.6.0` |
 | **PostgreSQL** | Backend DB | docker or local install |
 
@@ -36,7 +36,7 @@ npm install
 npx tsx setup-testnet.ts
 ```
 
-This creates four accounts (admin, payout source, two test players), funds them via Stellar Friendbot, and writes keys to `.env.test` in the repo root.
+This sets up four accounts—an admin, a payout source, and two test players—funds them through Stellar Friendbot, and stores their keys in the `.env.test` file at the repository root.
 
 > **WARNING:** Never commit `.env.test`. It contains private keys. It is already in `.gitignore`.
 
@@ -161,11 +161,33 @@ Query parameters: `limit` (1–200, default 50), `action`, `adminId`.
 
 ## Mainnet checklist
 
+- [ ] Run `make release-preflight DRY_RUN=1 NETWORK=mainnet` and confirm `"status": "pass"`
 - [ ] Separate funded mainnet deployer identity with minimal balance
 - [ ] Review all contract WASM with `scripts/generate_abi_snapshots.sh --check`
 - [ ] Run `deploy.sh --network mainnet` — script pauses 5 s before proceeding
 - [ ] Update frontend + backend env vars with mainnet contract IDs
 - [ ] Do not use accounts from `.env.test` on mainnet
+
+---
+
+## Release Preflight (#1465)
+
+Before deploying to testnet or mainnet, run the unified release preflight command:
+
+```bash
+make release-preflight DRY_RUN=1 NETWORK=testnet
+```
+
+It validates four domains and emits a machine-readable JSON report (`schemaVersion: 1`) on stdout (with structured check logs on stderr), exiting `1` if any artifact is incompatible:
+
+| Check | What it verifies |
+| --- | --- |
+| `prisma.migrations` | `migration_lock.toml` provider, non-empty bounded `migration.sql` files, and live `prisma migrate status` when `DATABASE_URL` is set (skipped in `--dry-run`) |
+| `soroban.abis_and_manifest` | `contract/*/abi_snapshot.json`, `contract/deployment-manifest.json` (`schemaVersion`, contract IDs, WASM hashes), `network_mismatch`, and `generate_abi_snapshots.sh --check` when WASM + CLI are present |
+| `env.config_and_network` | `backend/.env.example` schema sync and `STELLAR_NETWORK_PASSPHRASE` alignment with `--network` |
+| `release.rollback_readiness` | Flags unguarded destructive DDL (`DROP TABLE`, `DROP COLUMN`, `TRUNCATE`) lacking a `-- rollback:` note, plus manifest/compatibility-doc rollback readiness |
+
+See `docs/design/release-preflight.md` for ownership, state transitions, and failure semantics.
 
 ---
 
@@ -236,12 +258,9 @@ contract version each entrypoint needs.
 
 **Rollout order**
 
-1. Deploy the backend first. An old frontend ignores the endpoint.
-2. Upgrade contracts. Arenas still on an older version report the affected
-   capabilities as unsupported, so the new frontend disables only those actions
-   (reads keep working).
-3. Deploy the frontend last. Against a backend without the endpoint (404) it
-   allows every action, as before.
+1. **Deploy the backend first.** Existing frontend versions safely ignore the new endpoint.
+2. **Upgrade the contracts.** Arenas running older contract versions report the affected capabilities as unsupported. The new frontend disables only those actions, while read operations remain available.
+3. **Deploy the frontend last.** If the backend does not expose the endpoint (returns 404), the frontend preserves its existing behavior by allowing all actions.
 
 **Rollback**
 
@@ -265,3 +284,67 @@ contract version each entrypoint needs.
 | API 500s with no obvious cause | Grab the `X-Request-Id` response header and grep the backend logs / Sentry for that id. |
 | Arena stats look stale | Redis cache TTL not yet expired; stats are invalidated automatically on round resolution. |
 | `make deploy` fails funding accounts | Testnet friendbot rate-limited — wait and retry, or fund manually (see step 2). |
+
+---
+
+## BullMQ Queue Split & Payload Versioning Rolling Deployment (#1839)
+
+Issue #1839 separates the monolithic `tx-confirm` queue into three prioritised queues:
+1. `payout-confirm` (high priority, low concurrency, critical winner payouts)
+2. `tx-reconcile` (bulk background ledger reconciliation)
+3. `notify` (notification fan-out)
+
+### Rolling Deploy Procedure
+
+During a rolling deployment across multiple instances, old workers and new workers co-exist:
+
+1. **Deploy Phase 1 — Workers First**:
+   - Deploy backend instances running the updated workers (`txReconciler`, `paymentWorker`).
+   - The consumers understand both versioned payloads (`{ v: 1, ... }`) and legacy payloads (`{ transactionId: ... }`).
+   - The alias `TX_CONFIRM_QUEUE = PAYOUT_QUEUE` guarantees that jobs targeting the old queue name are consumed by the new payout workers.
+   - Any unparseable payload is routed to structured dead-letter logging (`deadLetterJob`) and does not crash worker loops.
+
+2. **Deploy Phase 2 — Producers**:
+   - Deploy backend API nodes producing jobs.
+   - Producers stamp `v: 1` on all new payloads using `defineJob(name, version, schema)`.
+   - New jobs are routed to `payout-confirm`, `tx-reconcile`, or `notify` with their respective priorities and retry configurations.
+
+3. **Deploy Phase 3 — Verification & Metric Checks**:
+   - Verify Prometheus metrics across the separated queues:
+     - `inversearena_queue_backlog{queue="payout-confirm"}`
+     - `inversearena_queue_backlog{queue="tx-reconcile"}`
+     - `inversearena_queue_backlog{queue="notify"}`
+     - `inversearena_worker_terminal_failures_total`
+   - Check that dead-letter counts remain zero or expected.
+
+4. **Rollback Strategy**:
+   - If rolling back to the previous release, old workers can process legacy unversioned payloads. New producers only add `v: 1` to standard fields, which old JSON readers safely ignore as extraneous fields.
+
+---
+
+## Multi-Provider Soroban RPC Pool Runbook (#1830)
+
+The backend and frontend server-side Stellar adapters route Soroban RPC calls through `SorobanRpcPool`, supporting automatic failover, health scoring, ledger-lag exclusion, and sticky transaction polling.
+
+### Configuration
+- `SOROBAN_RPC_URLS` (backend) / `NEXT_PUBLIC_SOROBAN_RPC_URLS` (frontend): Comma-separated list of Soroban RPC endpoints in priority order (e.g., `https://rpc1.stellar.org,https://rpc2.stellar.org`).
+- `SOROBAN_RPC_URL` / `NEXT_PUBLIC_SOROBAN_RPC_URL`: Still supported for single-endpoint environments.
+- `SOROBAN_MAX_LEDGER_LAG` (default `5`): Maximum ledgers a provider may lag behind the pool's highest known ledger before being excluded from read routing.
+
+### Health Scoring & Failover Behavior
+- **Reads (`simulateTransaction`, `getLedgerEntries`, `getEvents`, `getLatestLedger`)**: Routed to the highest-scoring healthy, non-lagging provider. On network error, HTTP 5xx, or timeout, the request automatically fails over to the next healthiest provider.
+- **Writes & Sticky Polling (`sendTransaction` → `getTransaction`)**: `sendTransaction` routes to the best healthy provider and pins the resulting `txHash` to that provider (5-minute TTL). Subsequent `getTransaction` polls target that sticky provider first, automatically falling back across the pool if it becomes unresponsive.
+
+### Prometheus Observability & Alerts
+Monitor the following gauges and counters on `/metrics`:
+- `inversearena_soroban_rpc_provider_health_score{provider}` (0–100)
+- `inversearena_soroban_rpc_provider_latency_seconds{provider}`
+- `inversearena_soroban_rpc_provider_ledger_lag{provider}`
+- `inversearena_soroban_rpc_provider_status{provider, status}` (`1` = healthy, `0` = lagging/down)
+- `inversearena_soroban_rpc_failovers_total{from_provider, to_provider}`
+- `inversearena_soroban_rpc_provider_errors_total{provider, error_type}`
+
+### Troubleshooting
+1. **Frequent Failovers**: Inspect `soroban_rpc_provider_errors_total` and `soroban_rpc_provider_latency_seconds`. Replace or deprioritize degraded providers in `SOROBAN_RPC_URLS`.
+2. **All Providers Marked Lagging**: Verify upstream Stellar network status or increase `SOROBAN_MAX_LEDGER_LAG` temporarily if all providers experience sync jitter.
+

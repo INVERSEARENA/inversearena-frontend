@@ -1,6 +1,8 @@
 import "dotenv/config";
 // Validate the whole environment before any module below opens a connection (#1650).
 import "./config/bootEnv";
+// Initialize OpenTelemetry before Express, Prisma, ioredis, Mongoose, or BullMQ (#1844).
+import "./tracing";
 // import { db } from "./db/client";
 import { redis } from "./cache/redisClient";
 import { prisma } from "./db/prisma";
@@ -36,6 +38,8 @@ import { publishArenaProjectionUpdate } from "./cache/arenaPoller";
 import { initSentry } from "./utils/sentry";
 import { logger } from "./utils/logger";
 import { env } from "./config/env";
+import { startEventLoopMonitoring, stopEventLoopMonitoring } from "./metrics/domains/ops.metrics";
+import { closeSharedXdrDecodePool } from "./services/xdrDecodePool";
 
 const PORT = Number(env.PORT ?? 3001);
 const CONTRACT_ID_REGEX = /^C[A-Z2-7]{55}$/;
@@ -43,8 +47,15 @@ const CONTRACT_ID_REGEX = /^C[A-Z2-7]{55}$/;
 async function main() {
   validateConfig();
   initSentry();
+  startEventLoopMonitoring(); // #1834: monitor event loop delay
   await connectDB();
   await redis.connect();
+  // #1841: refuse startup if persisted chain data belongs to a different Stellar network.
+  const configuredNetwork = process.env.STELLAR_NETWORK_PASSPHRASE?.trim() || "Test SDF Network ; September 2015";
+  const mismatchedArena = await prisma.arena.findFirst({ where: { network: { not: configuredNetwork } }, select: { id: true, network: true } });
+  if (mismatchedArena) {
+    throw new Error(`network_mismatch:db_configured_for_different_network:${mismatchedArena.network}`);
+  }
   const projectionStreamSubscriber = redis.duplicate();
   projectionStreamSubscriber.on("error", (err) => {
     logger.error({ err }, "Projection stream subscriber connection error");
@@ -193,7 +204,9 @@ async function main() {
           reconciler.close(),
           outboxDispatcher.stop(),
           projectionStreamSubscriber.quit(),
+          closeSharedXdrDecodePool(), // #1834: drain XDR decode worker pool
         ]);
+        stopEventLoopMonitoring(); // #1834: stop event loop monitoring
       },
     }).catch((err) => {
       logger.error({ err }, "Failed to shut down backend cleanly");

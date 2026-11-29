@@ -24,6 +24,7 @@ import {
   getSorobanSimulationSingleFlight,
   SorobanSimulationSingleFlight,
 } from "../utils/sorobanSimulationSingleFlight";
+import { setSorobanSpanLedger, withSorobanRpcSpan } from "../utils/sorobanTracing";
 import {
   ARENA_EVENT_TOPICS,
   isArenaEventTopic,
@@ -39,6 +40,7 @@ import {
 } from "../types/onChainRead";
 import { onChainReadOutcomesTotal } from "../utils/metrics";
 import { decodePlayerStatus, type OnChainPlayerStatus } from "./playerStatus";
+import { readArenaHotStateOrSimulate } from "./ledgerEntryReader";
 import { env } from "../config/env";
 
 let sourcePublicKey: string | null = null;
@@ -179,9 +181,18 @@ async function simulateViewCallDetailed(
       .setTimeout(60)
       .build();
 
-    const result = rpcServerOverride
-      ? await rpcServerOverride.simulateTransaction(tx)
-      : await stellarRpcGateway.simulateTransaction(tx);
+    const result = await withSorobanRpcSpan(
+      { method: "simulateTransaction", contractId, fn: functionName },
+      async (span) => {
+        const res = rpcServerOverride
+          ? await rpcServerOverride.simulateTransaction(tx)
+          : await stellarRpcGateway.simulateTransaction(tx);
+        if ("latestLedger" in res) {
+          setSorobanSpanLedger(span, res.latestLedger);
+        }
+        return res;
+      },
+    );
 
     if ("error" in result) {
       throw new Error(`Simulation error for ${functionName}: ${result.error}`);
@@ -459,6 +470,27 @@ export async function getOnChainWinner(
   contractId: string,
 ): Promise<string | null> {
   const stellarRpcGateway = new StellarRpcGateway();
+  const ledgerSource = stellarRpcGateway as unknown as {
+    getLedgerEntries?: (keys: unknown[]) => Promise<{ entries: Array<{ key?: string; xdr: string }> }>;
+  };
+  if (typeof ledgerSource.getLedgerEntries === "function") {
+    try {
+      const winner = await readArenaHotStateOrSimulate(
+        ledgerSource as Parameters<typeof readArenaHotStateOrSimulate>[0],
+        contractId,
+        async () => undefined,
+        (values) => {
+          if (!("winner" in values)) return undefined;
+          const raw = values.winner;
+          if (raw === null || raw === undefined || raw === "") return null;
+          return String(raw);
+        },
+      );
+      if (winner !== undefined) return winner;
+    } catch {
+      // Decode, layout, or RPC trouble falls through to simulation (#1768).
+    }
+  }
   let result: unknown;
   try {
     result = await simulateViewCall(contractId, "get_winner", stellarRpcGateway);
@@ -1251,11 +1283,23 @@ export async function getArenaEvents(
         ? { cursor: options.cursor }
         : { startLedger: options.startLedger as number };
 
-    const response = await stellarRpcGateway.getEvents({
-      filters: [{ type: "contract", contractIds: [contractId] }],
-      ...paginationArg,
-      limit,
-    });
+    const response = await withSorobanRpcSpan(
+      {
+        method: "getEvents",
+        contractId,
+        fn: "getEvents",
+        ledger: "startLedger" in options ? options.startLedger : undefined,
+      },
+      async (span) => {
+        const res = await stellarRpcGateway.getEvents({
+          filters: [{ type: "contract", contractIds: [contractId] }],
+          ...paginationArg,
+          limit,
+        });
+        setSorobanSpanLedger(span, res.latestLedger);
+        return res;
+      },
+    );
 
     const events = response.events.map(toArenaProjectionEvent);
     const lastRawEvent = response.events[response.events.length - 1];

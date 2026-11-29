@@ -28,7 +28,7 @@ While the game runs, entry fees are never idle. Funds are routed into **Real-Wor
 ---
 
 ## The Problem
-
+  
 | Problem | How Inverse Arena Solves It |
 |---|---|
 | GameFi economies rely on inflationary token emissions that collapse when growth slows | Prize pools are funded by real yield from US Treasury-backed RWAs — no token printing |
@@ -150,7 +150,7 @@ inversearena-frontend/
 ### Prerequisites
 
 - Node.js 20+
-- pnpm 9+ (`npm install -g pnpm`)
+- pnpm 10+ (workspace uses `pnpm@10.11.1`; `corepack enable` or `npm install -g pnpm@10.11.1`)
 - Docker (for the one-command local stack)
 - Stellar CLI (`cargo install --locked stellar-cli`) — only needed if you want
   to build/deploy the contracts yourself; `make dev` warns and skips without it
@@ -177,7 +177,7 @@ Postgres, Redis, and Mongo; builds and deploys the Soroban contracts; writes
 frontend auto-load; seeds arenas in every lifecycle state; and starts both apps.
 
 Devcontainer quickstart: open in VS Code and Reopen in Container (`.devcontainer/`, see `docs/DEVCONTAINER.md`).
-Pinned versions: Node 20.20.2, npm 10.9.9, pnpm 10.11.1, Rust 1.82.0 (CI extras 1.96.0, nightly-2026-10-01), Stellar CLI 22.6.0, pre-commit 4.7.0.
+Pinned versions: Node 20.20.2, npm 10.9.9, pnpm 10.11.1, Rust 1.96.0 (CI extras nightly-2026-10-01), Stellar CLI 22.6.0, pre-commit 4.7.0.
 Fast checks: `make check-fast`, `make check-toolchain`, `make dev-doctor`. Pre-commit is opt-in via `INSTALL_PRE_COMMIT=1`.
 
 **Manual setup** (if you prefer running against testnet or your own services):
