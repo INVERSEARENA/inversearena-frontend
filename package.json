@@ -9,6 +9,7 @@
     "lint": "pnpm -r --if-present run lint",
     "typecheck": "pnpm --filter @inversearena/rate-limit run build && pnpm -r --if-present run typecheck",
     "test": "pnpm --filter @inversearena/rate-limit run build && pnpm -r --if-present run test",
-    "build": "pnpm -r run build"
+    "build": "pnpm -r run build",
+    "doctor": "node scripts/doctor.mjs"
   }
 }
