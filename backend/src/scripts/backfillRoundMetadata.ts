@@ -260,7 +260,7 @@ if (require.main === module) {
           batchSize: parseInt(opts.batchSize, 10),
           limit: opts.limit === "Infinity" ? Number.POSITIVE_INFINITY : parseInt(opts.limit, 10),
         });
-        console.log(JSON.stringify(summary, null, 2));
+        logger.info(JSON.stringify(summary, null, 2));
       } finally {
         await prisma.$disconnect();
       }

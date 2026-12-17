@@ -1,3 +1,4 @@
+import { logger } from "./logger";
 /**
  * Database Connection Pool Monitor
  * 
@@ -27,23 +28,23 @@ export class PoolMonitor {
    */
   start(): void {
     if (this.intervalId) {
-      console.warn('[PoolMonitor] Already running');
+      logger.warn('[PoolMonitor] Already running');
       return;
     }
 
-    console.log(`[PoolMonitor] Starting for role: ${this.config.role}`);
-    console.log(`[PoolMonitor] Connection limit: ${this.config.connectionLimit}`);
-    console.log(`[PoolMonitor] Poll interval: ${this.pollIntervalMs}ms`);
+    logger.info(`[PoolMonitor] Starting for role: ${this.config.role}`);
+    logger.info(`[PoolMonitor] Connection limit: ${this.config.connectionLimit}`);
+    logger.info(`[PoolMonitor] Poll interval: ${this.pollIntervalMs}ms`);
 
     this.intervalId = setInterval(() => {
       this.collect().catch((err) => {
-        console.error('[PoolMonitor] Collection error:', err);
+        logger.error('[PoolMonitor] Collection error:', err);
       });
     }, this.pollIntervalMs);
 
     // Initial collection
     this.collect().catch((err) => {
-      console.error('[PoolMonitor] Initial collection error:', err);
+      logger.error('[PoolMonitor] Initial collection error:', err);
     });
   }
 
@@ -54,7 +55,7 @@ export class PoolMonitor {
     if (this.intervalId) {
       clearInterval(this.intervalId);
       this.intervalId = undefined;
-      console.log('[PoolMonitor] Stopped');
+      logger.info('[PoolMonitor] Stopped');
     }
   }
 
@@ -79,7 +80,7 @@ export class PoolMonitor {
       // If query took longer than pool timeout threshold, likely pool saturation
       const timeoutThreshold = this.config.poolTimeout * 1000 * 0.8; // 80% of timeout
       if (duration > timeoutThreshold) {
-        console.warn(
+        logger.warn(
           `[PoolMonitor] Slow pool acquisition detected: ${duration}ms (threshold: ${timeoutThreshold}ms)`
         );
         dbPoolTimeoutCount.inc({ role: this.config.role });
@@ -104,7 +105,7 @@ export class PoolMonitor {
         dbPoolConnectionsActive.set({ role: this.config.role }, half);
       }
     } catch (error) {
-      console.error('[PoolMonitor] Collection failed:', error);
+      logger.error('[PoolMonitor] Collection failed:', error);
       dbPoolAcquireCount.inc({ role: this.config.role, status: 'error' });
     }
   }

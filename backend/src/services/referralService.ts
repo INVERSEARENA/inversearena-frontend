@@ -2,9 +2,11 @@ import { PrismaClient } from "@prisma/client";
 import { randomBytes } from "crypto";
 import type { PaymentService } from "./paymentService";
 import type { TransactionRepository } from "../repositories/transactionRepository";
+import { Amount, type AssetDescriptor } from "../domain/amount";
 
 const STAKE_DECIMALS = 7;
 const STAKE_SCALE = 10n ** BigInt(STAKE_DECIMALS);
+const STAKE_ASSET: AssetDescriptor = { code: "USDC", decimals: STAKE_DECIMALS };
 
 function toBaseUnits(value: number): bigint {
   if (!Number.isFinite(value) || value < 0) throw new Error("Stake amount is invalid");
@@ -186,8 +188,9 @@ export class ReferralService {
       arenaCount >= QUALIFICATION_THRESHOLD.minArenaCount &&
       totalStakeUnits >= BigInt(QUALIFICATION_THRESHOLD.minStakeUsd) * STAKE_SCALE
     ) {
-      const rewardUnits = (totalStakeUnits * BigInt(this.rewardBps)) / 10_000n;
-      if (rewardUnits <= 0n) return;
+      const totalStakeAmount = Amount.ofUnits(totalStakeUnits, STAKE_ASSET);
+      const rewardAmount = totalStakeAmount.multiplyBps(this.rewardBps);
+      if (rewardAmount.units <= 0n) return;
       await this.prisma.referralReward.updateMany({
         where: {
           refereeId,
@@ -198,8 +201,7 @@ export class ReferralService {
           arenaCount,
           totalStake,
           qualifiedAt: new Date(),
-          rewardAmount: Number(rewardUnits) / Number(STAKE_SCALE),
-          rewardAmountBaseUnits: rewardUnits.toString(),
+          rewardAmountBaseUnits: rewardAmount.units.toString(),
           rewardBps: this.rewardBps,
         },
       });
@@ -229,6 +231,12 @@ export class ReferralService {
       orderBy: { createdAt: "desc" },
     });
 
+    const paidUnits = rewards
+      .filter((r) => r.state === "paid")
+      .reduce((sum, r) => sum + BigInt(r.rewardAmountBaseUnits || "0"), 0n);
+    const pendingUnits = rewards
+      .filter((r) => r.state === "qualified" || r.state === "submitted" || r.state === "failed")
+      .reduce((sum, r) => sum + BigInt(r.rewardAmountBaseUnits || "0"), 0n);
     const stats = {
       totalReferrals: rewards.length,
       activeReferrals: rewards.filter((r) => r.state === "pending").length,
@@ -236,12 +244,8 @@ export class ReferralService {
       paidReferrals: rewards.filter((r) => r.state === "paid").length,
       submittedReferrals: rewards.filter((r) => r.state === "submitted").length,
       failedReferrals: rewards.filter((r) => r.state === "failed").length,
-      totalEarnings: rewards
-        .filter((r) => r.state === "paid")
-        .reduce((sum, r) => sum + (r.rewardAmount || 0), 0),
-      pendingRewards: rewards
-        .filter((r) => r.state === "qualified" || r.state === "submitted" || r.state === "failed")
-        .reduce((sum, r) => sum + (r.rewardAmount || 0), 0),
+      totalEarnings: Amount.ofUnits(paidUnits, STAKE_ASSET).format(),
+      pendingRewards: Amount.ofUnits(pendingUnits, STAKE_ASSET).format(),
     };
 
     return {
@@ -252,7 +256,9 @@ export class ReferralService {
         state: r.state,
         arenaCount: r.arenaCount,
         totalStake: r.totalStake,
-        rewardAmount: r.rewardAmount,
+        rewardAmount: r.rewardAmountBaseUnits
+          ? Amount.ofUnits(BigInt(r.rewardAmountBaseUnits), STAKE_ASSET).format()
+          : null,
         qualifiedAt: r.qualifiedAt,
         paidAt: r.paidAt,
         payoutTxHash: r.payoutTxHash,

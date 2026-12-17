@@ -31,7 +31,7 @@ const DEFAULT_TTL_SECONDS = 300;
 const DEFAULT_STALE_AFTER_SECONDS = 600;
 
 export class PriceService {
-  private cache = new Map<string, CachedPrice>();
+  private cache: BoundedCache<string, CachedPrice>;
   private readonly ttlSeconds: number;
   private readonly staleAfterSeconds: number;
 
@@ -41,6 +41,11 @@ export class PriceService {
   ) {
     this.ttlSeconds = options.ttlSeconds ?? DEFAULT_TTL_SECONDS;
     this.staleAfterSeconds = options.staleAfterSeconds ?? DEFAULT_STALE_AFTER_SECONDS;
+    this.cache = new BoundedCache<string, CachedPrice>({
+      maxEntries: 512,
+      ttlMs: this.ttlSeconds * 1000,
+      name: "price",
+    });
   }
 
   async getPrice(assetCode: string): Promise<CachedPrice | null> {
@@ -108,3 +113,5 @@ export class PriceService {
     this.cache.clear();
   }
 }
+import { BoundedCache } from "../utils/boundedCache";
+

@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger";
 /**
  * Web Push Notification Worker
  * 
@@ -30,7 +31,7 @@ export function startPushWorker(
     onSubscriptionPrune,
   } = config;
 
-  console.log(`[PushWorker] Starting with concurrency: ${concurrency}`);
+  logger.info(`[PushWorker] Starting with concurrency: ${concurrency}`);
 
   const worker = new Worker<PushJobData>(
     PUSH_QUEUE,
@@ -38,7 +39,7 @@ export function startPushWorker(
       const { alert, subscription, idempotencyKey, attemptNumber = 1 } = job.data;
 
       // Log processing start
-      console.log(
+      logger.info(
         `[PushWorker] Processing job ${job.id}: alert=${alert.id}, subscription=${subscription.id}, attempt=${attemptNumber}`
       );
 
@@ -53,9 +54,9 @@ export function startPushWorker(
       if (result.shouldPrune && onSubscriptionPrune) {
         try {
           await onSubscriptionPrune(subscription.id);
-          console.log(`[PushWorker] Pruned subscription ${subscription.id}`);
+          logger.info(`[PushWorker] Pruned subscription ${subscription.id}`);
         } catch (error) {
-          console.error(
+          logger.error(
             `[PushWorker] Failed to prune subscription ${subscription.id}:`,
             error
           );
@@ -90,7 +91,7 @@ export function startPushWorker(
 
   // Handle completed jobs
   worker.on('completed', (job: Job<PushJobData>) => {
-    console.log(
+    logger.info(
       `[PushWorker] Completed job ${job.id}: alert=${job.data.alert.id}`
     );
   });
@@ -101,12 +102,12 @@ export function startPushWorker(
 
     const maxAttempts = job.opts.attempts ?? 1;
     if (job.attemptsMade >= maxAttempts) {
-      console.error(
+      logger.error(
         `[PushWorker] Job ${job.id} failed after ${maxAttempts} attempts:`,
         err.message
       );
     } else {
-      console.warn(
+      logger.warn(
         `[PushWorker] Job ${job.id} failed (attempt ${job.attemptsMade}/${maxAttempts}):`,
         err.message
       );
@@ -115,7 +116,7 @@ export function startPushWorker(
 
   // Handle errors
   worker.on('error', (err: Error) => {
-    console.error('[PushWorker] Worker error:', err.message);
+    logger.error('[PushWorker] Worker error:', err.message);
   });
 
   return worker;

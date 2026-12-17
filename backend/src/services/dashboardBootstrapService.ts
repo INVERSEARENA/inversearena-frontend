@@ -36,6 +36,7 @@ import {
   dashboardBootstrapSectionDuration,
   dashboardBootstrapSectionFailures,
 } from "../utils/metrics";
+import { BoundedCache } from "../utils/boundedCache";
 
 export type SectionState = "ok" | "unavailable" | "stale";
 
@@ -94,7 +95,11 @@ interface CachedSection {
  * sections and `public:section` for the platform section, so a wallet's data
  * can never be served to another principal.
  */
-const sectionCache = new Map<string, CachedSection>();
+const sectionCache = new BoundedCache<string, CachedSection>({
+  maxEntries: 2_000,
+  ttlMs: SECTION_CACHE_TTL_MS,
+  name: "dashboard-bootstrap",
+});
 
 export function resetSectionCacheForTest(): void {
   sectionCache.clear();
