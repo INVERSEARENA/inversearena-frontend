@@ -87,7 +87,16 @@ interface UnknownEventLike {
   txHash: string;
 }
 
-type TreasuryEventLike = ClaimedEventLike | FeeUpdatedEventLike | UnknownEventLike;
+/** Fee-router outcomes (#1884). Arenas never emit them, so they are skipped here. */
+interface FeeRouterEventLike {
+  topic: "FEE_FLSH" | "FEE_DEFR";
+  id: string;
+  ledgerSequence: number;
+  ledgerClosedAt: string;
+  txHash: string;
+}
+
+type TreasuryEventLike = ClaimedEventLike | FeeUpdatedEventLike | FeeRouterEventLike | UnknownEventLike;
 
 interface TreasuryEventPageLike {
   events: TreasuryEventLike[];

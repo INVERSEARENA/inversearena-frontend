@@ -207,8 +207,8 @@ Arena settle
 `flush` is callable by anyone:
 
 1. **Dust guard** — if the accumulated balance for `token` is below `MIN_FLUSH_AMOUNT` (1 000 000 base units ≈ 0.1 token at 7 decimals), the call returns `BelowMinFlushAmount` and the balance is preserved. This prevents dust-flush griefing.
-2. **Staking-token routing** — only when `staking_share_bps > 0` does the staking share go to `distribute_rewards`. All other fee tokens route entirely to the treasury.
-3. **Zero-shares deferral** — if the staking pool holds zero shares (nobody staked yet), the call returns `StakingPoolEmpty` without consuming the balance. Once stakers exist the next `flush` call succeeds normally.
+2. **Staking-token routing** — a staking share is paid only when `token` is the registered staking contract's `token()` and `staking_share_bps > 0`. Every other fee token routes entirely to the treasury.
+3. **Zero-shares deferral** — if the staking pool holds zero shares (nobody staked yet), the call succeeds, emits `FEE_DEFR` and keeps the full balance (treasury share included) accrued in the router. Once a staker exists the next `flush` splits it normally. See `contract/EVENTS.md` for the indexer contract.
 
 ### 9.4 Governance
 
