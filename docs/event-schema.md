@@ -215,6 +215,23 @@ Emitted once per eliminated player in `resolve_round()`.
 
 **Frontend action:** Remove player from the survivor list; animate elimination.
 
+### `extralife` — One-time extra life used
+
+Emitted when an enabled arena rule saves a player from their first elimination.
+The player remains active for the next round. This event is mutually exclusive
+with `ELIM` for the same player and round.
+
+| Field | XDR type | Description |
+|-------|----------|-------------|
+| topic[0] | Symbol | `arena` namespace |
+| topic[1] | Symbol | `extralife` |
+| topic[2] | Address | Player whose extra life was consumed |
+| data[0] | u32 | Event schema version |
+| data[1] | u32 | Round in which the extra life was used |
+
+The arena exposes `get_extra_life_enabled()` and `has_used_extra_life(player)`;
+consumers should use those views for initial state and the event for live updates.
+
 ---
 
 ### `CLAIMED` — Prize Claimed

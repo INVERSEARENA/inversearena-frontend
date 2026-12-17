@@ -52,6 +52,8 @@ import type { TransactionRepository } from "../repositories/transactionRepositor
 import type { LandingStatsService } from "../services/landingStatsService";
 import type { NetworkStatsService } from "../services/networkStatsService";
 import type { RevalidationService } from "../services/revalidationService";
+import type { PaymentService } from "../services/paymentService";
+import { getPaymentConfig } from "../config/paymentConfig";
 
 export function createApiRouter(
   payoutsController: PayoutsController,
@@ -72,6 +74,7 @@ export function createApiRouter(
   priceService?: PriceService,
   deadLetterService?: DeadLetterService,
   adminService?: AdminService,
+  paymentService?: PaymentService,
   networkStatsService?: NetworkStatsService,
 ): Router {
   const router = Router();
@@ -136,7 +139,16 @@ export function createApiRouter(
   router.use("/users", createFollowsRouter(requireAuth));
   router.use("/arenas", createArenaMessagesRouter(requireAuth));
   router.use("/clans", createClansRouter(requireAuth));
-  router.use("/referrals", createReferralsRouter(requireAuth));
+  router.use(
+    "/referrals",
+    createReferralsRouter(
+      requireAuth,
+      adminAuthMiddleware,
+      paymentService,
+      transactions,
+      getPaymentConfig().referralRewardBps,
+    ),
+  );
   if (prisma) {
     router.use(
       createHostWhitelistRouter(prisma, requireAuth, adminAuthMiddleware),

@@ -34,6 +34,7 @@ export interface ArenaTemplatePayload {
   asset: string;
   capacity: number;
   optionCount?: 2 | 3;
+  extraLifeEnabled?: boolean;
   roundSpeed: RoundSpeed;
   roundDurationSeconds: number;
   startDeadlineSeconds?: number;
@@ -63,7 +64,14 @@ export interface ArenaTemplate {
   remediation: TemplateRemediation[];
   /** `true` when the stored payload cannot be migrated to the current schema. */
   incompatible: boolean;
+  visibility?: "private" | "public";
+  usageCount?: number;
 }
+
+export type PublicArenaTemplate = Pick<
+  ArenaTemplate,
+  "id" | "name" | "schemaVersion" | "payload" | "revision" | "createdAt" | "remediation" | "incompatible" | "usageCount"
+>;
 
 /**
  * The access token of the signed-in creator, resolved from the unified session store.
@@ -130,6 +138,20 @@ export async function cloneTemplate(id: string, name: string): Promise<ArenaTemp
   return request<ArenaTemplate>(`/${id}/clone`, { method: "POST", body: { name } });
 }
 
+export async function listPublicTemplates(cursor?: string): Promise<{ items: PublicArenaTemplate[]; nextCursor: string | null }> {
+  const query = new URLSearchParams();
+  if (cursor) query.set("cursor", cursor);
+  return request(`/gallery${query.size ? `?${query}` : ""}`);
+}
+
+export async function clonePublicTemplate(id: string, name: string): Promise<ArenaTemplate> {
+  return request(`/gallery/${id}/clone`, { method: "POST", body: { name } });
+}
+
+export async function setTemplateVisibility(id: string, visibility: "private" | "public"): Promise<ArenaTemplate> {
+  return request(`/${id}/visibility`, { method: "PATCH", body: { visibility } });
+}
+
 /** Archive or unarchive a template. */
 export async function setTemplateArchived(
   id: string,
@@ -150,6 +172,7 @@ export interface TemplateFormValues {
   roundSpeed: RoundSpeed;
   arenaCapacity: number;
   optionCount?: 2 | 3;
+  extraLifeEnabled?: boolean;
 }
 
 /** The round duration each round speed implies, in seconds. */
@@ -175,6 +198,7 @@ export function toTemplatePayload(values: TemplateFormValues): ArenaTemplatePayl
     asset: POOL_TOKEN_IDS[values.currency],
     capacity: values.arenaCapacity,
     optionCount: values.optionCount ?? 2,
+    extraLifeEnabled: values.extraLifeEnabled ?? false,
     roundSpeed: values.roundSpeed,
     roundDurationSeconds: ROUND_SPEED_SECONDS[values.roundSpeed],
     yieldVault: stellarConfig.rwaVaultContractId,
@@ -197,7 +221,7 @@ export function applyTemplateToForm(
   );
   if (!currency) {
     return {
-      values: { stakeAmountInput: "0", currency: "USDC", roundSpeed: payload.roundSpeed, arenaCapacity: payload.capacity, optionCount: payload.optionCount ?? 2 },
+      values: { stakeAmountInput: "0", currency: "USDC", roundSpeed: payload.roundSpeed, arenaCapacity: payload.capacity, optionCount: payload.optionCount ?? 2, extraLifeEnabled: payload.extraLifeEnabled ?? false },
       error: "This template uses an asset the creation form does not offer.",
     };
   }
@@ -210,6 +234,7 @@ export function applyTemplateToForm(
       roundSpeed: payload.roundSpeed,
       arenaCapacity: payload.capacity,
       optionCount: payload.optionCount ?? 2,
+      extraLifeEnabled: payload.extraLifeEnabled ?? false,
     },
   };
 }

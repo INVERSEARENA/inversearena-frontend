@@ -31,6 +31,10 @@ export interface CreatorTemplate {
   name: string;
   schemaVersion: number;
   status: "active" | "archived";
+  visibility?: "private" | "public";
+  clonedFromId?: string | null;
+  clonedRevision?: number | null;
+  usageCount?: number;
   payload: ArenaTemplatePayload;
   revision: number;
   createdAt: string;
@@ -106,6 +110,10 @@ export class CreatorTemplateService {
     name: string;
     schemaVersion: number;
     status: string;
+    visibility?: string;
+    clonedFromId?: string | null;
+    clonedRevision?: number | null;
+    usageCount?: number;
     payload: unknown;
     revision: number;
     createdAt: Date;
@@ -116,6 +124,10 @@ export class CreatorTemplateService {
       name: row.name,
       schemaVersion: row.schemaVersion,
       status: row.status === TEMPLATE_STATUS_ARCHIVED ? "archived" : "active",
+      visibility: row.visibility === "public" ? "public" : "private",
+      clonedFromId: row.clonedFromId ?? null,
+      clonedRevision: row.clonedRevision ?? null,
+      usageCount: row.usageCount ?? 0,
       payload: row.payload as ArenaTemplatePayload,
       revision: row.revision,
       createdAt: row.createdAt.toISOString(),
@@ -175,6 +187,65 @@ export class CreatorTemplateService {
     });
     const items = await Promise.all(rows.map((row) => this.present(row)));
     return { items, totalCount: items.length };
+  }
+
+  /** Public, cursor-paginated templates. Owner wallet addresses are omitted. */
+  async listPublicTemplates(options: { cursor?: string; limit?: number } = {}) {
+    const limit = Math.min(50, Math.max(1, options.limit ?? 24));
+    const rows = await this.prisma.creatorTemplate.findMany({
+      where: { visibility: "public", status: TEMPLATE_STATUS_ACTIVE },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...(options.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
+      take: limit + 1,
+    });
+    const hasMore = rows.length > limit;
+    const page = rows.slice(0, limit);
+    const items = await Promise.all(page.map((row) => this.present(row)));
+    return {
+      items: items.map(({ id, name, schemaVersion, payload, revision, createdAt, remediation, incompatible, usageCount }) => ({ id, name, schemaVersion, payload, revision, createdAt, remediation, incompatible, usageCount })),
+      nextCursor: hasMore ? page[page.length - 1]?.id ?? null : null,
+    };
+  }
+
+  async setVisibility(ownerAddress: string, id: string, visibility: "private" | "public") {
+    const row = await this.prisma.creatorTemplate.findFirst({ where: { id, ownerAddress } });
+    if (!row) throw apiError(404, "TEMPLATE_NOT_FOUND", "Template not found");
+    if (visibility === "public") {
+      const validation = await this.validate(row.payload as unknown as ArenaTemplatePayload);
+      if (validation.length) throw apiError(422, "TEMPLATE_INVALID", "Only currently valid templates can be published", { remediation: validation });
+    }
+    const updated = await this.prisma.creatorTemplate.update({
+      where: { id },
+      data: { visibility, revision: row.revision + 1 } as Prisma.CreatorTemplateUpdateInput,
+    });
+    return this.present(updated);
+  }
+
+  async clonePublicTemplate(ownerAddress: string, id: string, name: string) {
+    const source = await this.prisma.creatorTemplate.findFirst({
+      where: { id, visibility: "public", status: TEMPLATE_STATUS_ACTIVE },
+    });
+    if (!source) throw apiError(404, "TEMPLATE_NOT_FOUND", "Public template not found");
+    const clash = await this.prisma.creatorTemplate.findFirst({ where: { ownerAddress, name } });
+    if (clash) throw apiError(409, "TEMPLATE_NAME_TAKEN", "A template with this name already exists");
+    const created = await this.prisma.$transaction(async (tx) => {
+      const clone = await tx.creatorTemplate.create({
+        data: {
+          ownerAddress,
+          name,
+          schemaVersion: source.schemaVersion,
+          status: TEMPLATE_STATUS_ACTIVE,
+          visibility: "private",
+          payload: source.payload as Prisma.InputJsonValue,
+          revision: 1,
+          clonedFromId: source.id,
+          clonedRevision: source.revision,
+        } as Prisma.CreatorTemplateCreateInput,
+      });
+      await tx.creatorTemplate.update({ where: { id: source.id }, data: { usageCount: { increment: 1 } } });
+      return clone;
+    });
+    return this.present(created);
   }
 
   /**

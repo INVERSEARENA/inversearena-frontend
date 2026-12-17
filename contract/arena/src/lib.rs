@@ -444,6 +444,30 @@ impl ArenaContract {
         ArenaStorage::load_option_count(&env)
     }
 
+    /// Host opt-in for the arena's one-time automatic extra life rule.
+    /// This can only be configured in the empty lobby; disabling it never
+    /// restores a life already consumed by a player.
+    pub fn set_extra_life_enabled(env: Env, enabled: bool) -> Result<(), ArenaError> {
+        ArenaStorage::require_current_storage_version(&env)?;
+        let config = ArenaStorage::load_config(&env)?;
+        config.factory.require_auth();
+        if config.state != GameState::Open || config.player_count != 0 {
+            return Err(ArenaError::InvalidGameState);
+        }
+        ArenaStorage::save_extra_life_enabled(&env, enabled);
+        Ok(())
+    }
+
+    /// Whether the arena host enabled the one-time extra life rule.
+    pub fn get_extra_life_enabled(env: Env) -> bool {
+        ArenaStorage::load_extra_life_enabled(&env)
+    }
+
+    /// Whether a player has consumed their arena extra life.
+    pub fn has_used_extra_life(env: Env, player: Address) -> bool {
+        ArenaStorage::load_extra_life_used(&env, &player)
+    }
+
     /// Return the lobby start deadline (#1579), or `0` if none is configured.
     /// The lobby UI uses this for its countdown and refund-availability state.
     pub fn get_start_deadline(env: Env) -> u64 {
@@ -2213,12 +2237,23 @@ impl ArenaContract {
             };
 
             if let Some(reason) = elimination {
-                state.active = false;
-                eliminated += 1;
                 ArenaStorage::remove_player_choice(env, &player, round);
-                ArenaStorage::save_elimination_reason(env, &player, &reason);
-                ArenaEvents::player_eliminated(env, &player, round);
-                ArenaEvents::player_eliminated_v2(env, &player, round, reason);
+                if ArenaStorage::load_extra_life_enabled(env)
+                    && !ArenaStorage::load_extra_life_used(env, &player)
+                {
+                    ArenaStorage::save_extra_life_used(env, &player);
+                    state.rounds_survived = state.rounds_survived.saturating_add(1);
+                    survivors += 1;
+                    winner = Some(player.clone());
+                    next_survivors.push_back(player.clone());
+                    ArenaEvents::extra_life_used(env, &player, round);
+                } else {
+                    state.active = false;
+                    eliminated += 1;
+                    ArenaStorage::save_elimination_reason(env, &player, &reason);
+                    ArenaEvents::player_eliminated(env, &player, round);
+                    ArenaEvents::player_eliminated_v2(env, &player, round, reason);
+                }
             } else {
                 state.rounds_survived = state.rounds_survived.saturating_add(1);
                 survivors += 1;

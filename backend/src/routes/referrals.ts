@@ -5,16 +5,22 @@ import { prisma } from "../db/prisma";
 import { ReferralService } from "../services/referralService";
 import { apiError } from "../utils/apiError";
 import { z } from "zod";
+import type { PaymentService } from "../services/paymentService";
+import type { TransactionRepository } from "../repositories/transactionRepository";
 
 const ApplyReferralCodeSchema = z.object({
   code: z.string().trim().min(1),
 });
 
 export function createReferralsRouter(
-  authMiddleware: RequestHandler
+  authMiddleware: RequestHandler,
+  adminAuthMiddleware?: RequestHandler,
+  paymentService?: Pick<PaymentService, "createPayoutTransaction">,
+  transactions?: TransactionRepository,
+  rewardBps = 500,
 ): Router {
   const router = Router();
-  const referralService = new ReferralService(prisma);
+  const referralService = new ReferralService(prisma, rewardBps, paymentService, transactions);
 
   /**
    * GET /api/referrals/code
@@ -43,10 +49,22 @@ export function createReferralsRouter(
       const userId = req.user?.id;
       if (!userId) throw apiError(401, "UNAUTHORIZED", "Unauthorized");
 
+      await referralService.reconcileSubmittedPayouts();
       const dashboard = await referralService.getReferralDashboard(userId);
       res.json(dashboard);
     })
   );
+
+  if (adminAuthMiddleware) {
+    router.post(
+      "/settle",
+      adminAuthMiddleware,
+      asyncHandler(async (_req, res) => {
+        const result = await referralService.settleQualified();
+        res.json(result);
+      }),
+    );
+  }
 
   /**
    * POST /api/referrals/apply

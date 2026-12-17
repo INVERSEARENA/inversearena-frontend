@@ -19,9 +19,10 @@ pub use types::{ArenaMetadata, ArenaSettlement, ArenaStatus, PayoutError, Pendin
 pub const MAX_BATCH_SIZE: u32 = 50;
 /// Payout contract ABI/storage version, for client-side capability
 /// negotiation across mixed deployment versions.
-/// Bumped to 2 for #1632: payouts name an arena and are validated against it,
-/// ids are derived from `(arena, recipient)`, and outflow is capped per day.
-const CONTRACT_VERSION: u32 = 2;
+/// Bumped to 2 for #1632: arena prizes are bound to on-chain settlement.
+/// Bumped to 3 for #1907: qualified referrals use a separate admin-authorized,
+/// stable reward id while sharing the token balance and daily outflow cap.
+const CONTRACT_VERSION: u32 = 3;
 /// How long a daily-cap *increase* waits before `apply_daily_cap` may apply
 /// it (#1632). Lowering the cap is never delayed.
 pub const CAP_TIMELOCK_SECONDS: u64 = 86_400;
@@ -172,6 +173,39 @@ impl PayoutContract {
         env.events().publish(
             (symbol_short!("payout"), winner),
             (arena, payout_id, amount),
+        );
+        Ok(())
+    }
+
+    /// Settle a qualified referral reward through the same funded payout
+    /// contract, daily outflow cap and idempotent payout ledger as arena prizes.
+    /// `reward_id` must be a stable hash of the referral reward's business id.
+    pub fn distribute_referral_reward(
+        env: Env,
+        reward_id: BytesN<32>,
+        recipient: Address,
+        amount: i128,
+    ) -> Result<(), PayoutError> {
+        PayoutStorage::require_current_storage_version(&env)?;
+        let admin = PayoutStorage::get_admin(&env)?;
+        admin.require_auth();
+        if amount <= 0 {
+            return Err(PayoutError::InvalidAmount);
+        }
+        if PayoutStorage::paid_amount(&env, &reward_id).is_some() {
+            return Err(PayoutError::AlreadyPaid);
+        }
+        let token_addr = PayoutStorage::get_token(&env)?;
+        let client = token::TokenClient::new(&env, &token_addr);
+        if amount > client.balance(&env.current_contract_address()) {
+            return Err(PayoutError::InsufficientBalance);
+        }
+        Self::consume_daily_allowance(&env, amount)?;
+        PayoutStorage::record_payout(&env, &reward_id, amount);
+        client.transfer(&env.current_contract_address(), &recipient, &amount);
+        env.events().publish(
+            (symbol_short!("refpayout"), recipient.clone()),
+            (1u32, reward_id, amount),
         );
         Ok(())
     }

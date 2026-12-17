@@ -1258,6 +1258,7 @@ mod test {
             round_duration: 60,
             start_deadline: env.ledger().timestamp() + 86_400,
             option_count: 2,
+            extra_life_enabled: false,
         }
     }
 

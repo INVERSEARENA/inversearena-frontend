@@ -7,6 +7,8 @@ export interface ReferralStats {
   activeReferrals: number;
   qualifiedReferrals: number;
   paidReferrals: number;
+  submittedReferrals: number;
+  failedReferrals: number;
   totalEarnings: number;
   pendingRewards: number;
 }
@@ -14,12 +16,14 @@ export interface ReferralStats {
 export interface Referral {
   id: string;
   referee: string;
-  state: "pending" | "qualified" | "paid" | "revoked";
+  state: "pending" | "qualified" | "submitted" | "paid" | "failed" | "revoked";
   arenaCount: number;
   totalStake: number;
   rewardAmount: number | null;
   qualifiedAt: string | null;
   paidAt: string | null;
+  payoutTxHash?: string | null;
+  failureReason?: string | null;
 }
 
 export interface ReferralDashboard {

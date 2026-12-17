@@ -38,6 +38,21 @@ model User {
   @@map("users")
 }
 
+model SybilFlag {
+  id             String    @id @default(uuid())
+  arenaResultId  String    @map("arena_result_id")
+  walletAddress  String    @map("wallet_address")
+  signals        Json
+  riskScore      Float     @map("risk_score")
+  flaggedAt      DateTime  @default(now()) @map("flagged_at")
+  reviewedAt     DateTime? @map("reviewed_at")
+  reviewDecision String?   @map("review_decision")
+
+  @@unique([arenaResultId, walletAddress])
+  @@index([walletAddress, reviewedAt])
+  @@map("sybil_flags")
+}
+
 model Arena {
   id        String   @id @default(uuid())
   network   String   @default("Test SDF Network ; September 2015") @map("network")
@@ -411,18 +426,25 @@ model OutboxEvent {
 }
 
 model CreatorTemplate {
-  id            String   @id @default(uuid())
-  ownerAddress  String   @map("owner_address")
-  name          String
-  schemaVersion Int      @default(1) @map("schema_version")
-  status        String   @default("active")
-  payload       Json
-  revision      Int      @default(1)
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  id             String   @id @default(uuid())
+  ownerAddress   String   @map("owner_address")
+  name           String
+  schemaVersion  Int      @default(1) @map("schema_version")
+  status         String   @default("active")
+  visibility     String   @default("private")
+  payload        Json
+  revision       Int      @default(1)
+  clonedFromId   String?  @map("cloned_from_id")
+  clonedRevision Int?     @map("cloned_revision")
+  usageCount     Int      @default(0) @map("usage_count")
+  moderationNote String?  @map("moderation_note")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
 
   @@unique([ownerAddress, name])
   @@index([ownerAddress, status, createdAt(sort: Desc)])
+  @@index([visibility, status, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([clonedFromId, clonedRevision])
   @@map("creator_templates")
 }
 
@@ -706,16 +728,29 @@ model ReferralReward {
   refereeId       String   @map("referee_id")
   // pending = referee signed up, awaiting qualification
   // qualified = referee completed N arenas with min stake
+  // submitted = payout transaction submitted
   // paid = reward paid out
-  // revoked = referee ineligible (self-referral, already existed, etc.)
-  state           String   @default("pending") // pending | qualified | paid | revoked
-  arenaCount      Int      @default(0) @map("arena_count")
-  totalStake      Float    @default(0) @map("total_stake")
-  rewardAmount    Float?   @map("reward_amount")
-  revokeReason    String?  @map("revoke_reason")
-  createdAt       DateTime @default(now()) @map("created_at")
-  qualifiedAt     DateTime? @map("qualified_at")
-  paidAt          DateTime? @map("paid_at")
+  // failed = payout attempt failed and is eligible for retry
+  // revoked = referee ineligible (self-referral, sybil, already existed, etc.)
+  state               String    @default("pending") // pending | qualified | submitted | paid | failed | revoked
+  arenaCount          Int       @default(0) @map("arena_count")
+  totalStake          Float     @default(0) @map("total_stake")
+  rewardAmount        Float?    @map("reward_amount")
+  rewardAmountBaseUnits String? @map("reward_amount_base_units")
+  rewardBps           Int?      @map("reward_bps")
+  idempotencyKey      String    @unique @default(uuid()) @map("idempotency_key")
+  payoutTxHash        String?   @map("payout_tx_hash")
+  payoutTransactionId String?   @map("payout_transaction_id")
+  failureReason       String?   @map("failure_reason")
+  attempts            Int       @default(0)
+  nextAttemptAt       DateTime? @map("next_attempt_at")
+  sybilRiskScore      Float?    @map("sybil_risk_score")
+  sybilReviewedAt     DateTime? @map("sybil_reviewed_at")
+  revokeReason        String?   @map("revoke_reason")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  qualifiedAt         DateTime? @map("qualified_at")
+  submittedAt         DateTime? @map("submitted_at")
+  paidAt              DateTime? @map("paid_at")
 
   referralCode ReferralCode @relation(fields: [referralCodeId], references: [id], onDelete: Cascade)
   referee User @relation("ReferralRewardsReceived", fields: [refereeId], references: [id], onDelete: Cascade)
@@ -723,6 +758,8 @@ model ReferralReward {
   @@unique([referralCodeId, refereeId])
   @@index([refereeId])
   @@index([state, createdAt(sort: Desc)])
+  @@index([state, nextAttemptAt, createdAt])
+  @@index([state, payoutTransactionId])
   @@map("referral_rewards")
 }
 

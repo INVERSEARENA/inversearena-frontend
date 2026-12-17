@@ -15,6 +15,8 @@ export interface ProfileSummary {
   id: string;
   walletAddress: string;
   displayName: string | null;
+  bio: string | null;
+  avatarUrl: string | null;
   joinedAt: Date;
   lastLoginAt: Date | null;
   gamesPlayed: number;
@@ -147,6 +149,8 @@ export async function getUserProfileSummary(
     id: user._id.toString(),
     walletAddress: user.walletAddress,
     displayName: user.displayName ?? null,
+    bio: user.bio ?? null,
+    avatarUrl: user.avatar ? `/api/users/avatar/${user._id.toString()}` : null,
     joinedAt: user.joinedAt,
     lastLoginAt: user.lastLoginAt,
     ...stats,
@@ -156,6 +160,8 @@ export async function getUserProfileSummary(
 export interface PublicPlayerProfile {
   address: string;
   alias: string | null;
+  avatarUrl: string | null;
+  bio: string | null;
   level: number;
   joinedAt: string;
   stats: {
@@ -297,6 +303,8 @@ export async function getPublicUserProfile(
       return {
         address: query,
         alias: null,
+        avatarUrl: null,
+        bio: null,
         level: 1,
         joinedAt: new Date().toISOString(),
         stats: {
@@ -323,6 +331,8 @@ export async function getPublicUserProfile(
     return {
       address: user.walletAddress,
       alias: user.displayName ?? null,
+      avatarUrl: null,
+      bio: null,
       level: 1,
       joinedAt: user.joinedAt ? new Date(user.joinedAt).toISOString() : new Date().toISOString(),
       stats: {
@@ -398,6 +408,8 @@ export async function getPublicUserProfile(
   return {
     address: user.walletAddress,
     alias: activeAlias,
+    avatarUrl: user.avatar ? `/api/users/avatar/${user._id.toString()}` : null,
+    bio: user.bio ?? null,
     level,
     joinedAt: user.joinedAt ? new Date(user.joinedAt).toISOString() : new Date().toISOString(),
     stats: {

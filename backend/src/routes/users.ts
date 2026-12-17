@@ -22,6 +22,14 @@ import {
   updateUserPrivacySettings,
   ProfileNotFoundError,
 } from "../services/userProfileService";
+import { updateUserProfile } from "../services/profileEditService";
+import {
+  getAvatar,
+  removeAvatar,
+  signAvatarUpload,
+  storeAvatar,
+  type AvatarContentType,
+} from "../services/avatarService";
 
 const PrivacyUpdateSchema = z.object({
   hideHistory: z.boolean().optional(),
@@ -52,6 +60,27 @@ const AliasUpdateSchema = z.object({
       /^[a-zA-Z0-9_-]+$/,
       "Alias may only contain letters, numbers, underscores, and hyphens",
     ),
+});
+
+const ProfileUpdateSchema = z
+  .object({
+    displayName: z.string().trim().max(64).nullish(),
+    bio: z.string().max(280).nullish(),
+  })
+  .refine((value) => value.displayName !== undefined || value.bio !== undefined, {
+    message: "At least one profile field is required",
+  });
+
+const AvatarSignSchema = z.object({
+  contentType: z.enum(["image/jpeg", "image/png"]),
+  size: z.number().int().positive(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
+
+const AvatarUploadSchema = z.object({
+  token: z.string().min(1),
+  data: z.string().min(1),
 });
 
 export function createUsersRouter(
@@ -203,6 +232,71 @@ export function createUsersRouter(
       const parsed = PrivacyUpdateSchema.parse(req.body);
       const updated = await updateUserPrivacySettings(userId, parsed);
       res.json(updated);
+    }),
+  );
+
+  router.patch(
+    "/me/profile",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const userId = req.user?.id;
+      if (!userId) throw apiError(401, "UNAUTHORIZED", "Unauthorized");
+      const parsed = ProfileUpdateSchema.parse(req.body);
+      res.json(
+        await updateUserProfile(userId, {
+          ...(parsed.displayName !== undefined ? { displayName: parsed.displayName } : {}),
+          ...(parsed.bio !== undefined ? { bio: parsed.bio } : {}),
+        }),
+      );
+    }),
+  );
+
+  router.post(
+    "/me/avatar/sign",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const userId = req.user?.id;
+      if (!userId) throw apiError(401, "UNAUTHORIZED", "Unauthorized");
+      const parsed = AvatarSignSchema.parse(req.body);
+      res.json(
+        signAvatarUpload(userId, {
+          contentType: parsed.contentType as AvatarContentType,
+          size: parsed.size,
+          width: parsed.width,
+          height: parsed.height,
+        }),
+      );
+    }),
+  );
+
+  router.put(
+    "/me/avatar",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const userId = req.user?.id;
+      if (!userId) throw apiError(401, "UNAUTHORIZED", "Unauthorized");
+      const parsed = AvatarUploadSchema.parse(req.body);
+      res.json({ avatarUrl: await storeAvatar(userId, parsed.token, parsed.data) });
+    }),
+  );
+
+  router.delete(
+    "/me/avatar",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const userId = req.user?.id;
+      if (!userId) throw apiError(401, "UNAUTHORIZED", "Unauthorized");
+      await removeAvatar(userId);
+      res.status(204).end();
+    }),
+  );
+
+  router.get(
+    "/avatar/:userId",
+    asyncHandler(async (req, res) => {
+      const avatar = await getAvatar(req.params.userId);
+      res.setHeader("Cache-Control", "private, max-age=300");
+      res.type(avatar.contentType).send(Buffer.from(avatar.data.split(",")[1] ?? "", "base64"));
     }),
   );
 

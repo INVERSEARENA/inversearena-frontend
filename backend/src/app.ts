@@ -148,6 +148,9 @@ export function createApp(deps: AppDependencies): express.Application {
       },
     }),
   );
+  // Avatar uploads are base64 JSON capped by the service at 2 MB. Give this
+  // endpoint a bounded parser large enough for base64 expansion and metadata.
+  app.use("/api/users/me/avatar", express.json({ limit: "3mb" }));
   app.use(express.json());
   // JSON bodies over the size threshold. SSE routes are excluded inside the
   // middleware so event frames are not buffered by a compressor (#1767).
@@ -285,6 +288,7 @@ export function createApp(deps: AppDependencies): express.Application {
       undefined,
       undefined,
       undefined,
+      deps.paymentService,
       networkStatsService,
     ),
   );

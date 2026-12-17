@@ -1,6 +1,7 @@
 import {
   Address, BASE_FEE, Contract, Keypair, Transaction, TransactionBuilder, nativeToScVal, type Account,
 } from "@stellar/stellar-sdk";
+import { createHash } from "crypto";
 import type { PaymentConfig } from "../config/paymentConfig";
 import type { CircuitBreaker } from "../utils/circuitBreaker";
 import type { CreatePayoutRequest } from "../types/payment";
@@ -56,12 +57,23 @@ export class StellarPayoutBuilder implements PayoutBuilder {
   async build(request: CreatePayoutRequest): Promise<PayoutBuild> {
     const sourceAccount = await this.breaker.fire(() => this.rpcServer.getAccount(this.config.sourceAccount)) as Account;
     const amountStroops = toStroops(request.amount);
-    const operation = new Contract(this.config.payoutContractId).call(
-      this.config.payoutMethodName,
-      new Address(request.arenaId).toScVal(),
-      new Address(request.destinationAccount).toScVal(),
-      nativeToScVal(BigInt(amountStroops), { type: "i128" }),
-    );
+    const payoutContract = new Contract(this.config.payoutContractId);
+    const operation = request.payoutType === "referral"
+      ? payoutContract.call(
+          "distribute_referral_reward",
+          nativeToScVal(
+            createHash("sha256").update(`inversearena-referral:${request.referralRewardId}`).digest(),
+            { type: "bytes" },
+          ),
+          new Address(request.destinationAccount).toScVal(),
+          nativeToScVal(BigInt(amountStroops), { type: "i128" }),
+        )
+      : payoutContract.call(
+          this.config.payoutMethodName,
+          new Address(request.arenaId!).toScVal(),
+          new Address(request.destinationAccount).toScVal(),
+          nativeToScVal(BigInt(amountStroops), { type: "i128" }),
+        );
     const built = new TransactionBuilder(sourceAccount, { fee: BASE_FEE, networkPassphrase: this.config.networkPassphrase })
       .addOperation(operation).setTimeout(60).build();
     const preparedTransaction = await this.breaker.fire(() => this.rpcServer.prepareTransaction(built)) as Transaction;

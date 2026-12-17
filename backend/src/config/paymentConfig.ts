@@ -68,6 +68,11 @@ const EnvSchema = z.object({
     .optional()
     .transform((v) => Number(v ?? "72"))
     .pipe(z.number().int().positive()),
+  REFERRAL_REWARD_BPS: z
+    .string()
+    .optional()
+    .transform((v) => Number(v ?? "500"))
+    .pipe(z.number().int().min(0).max(10_000)),
 });
 
 export type PaymentConfig = ReturnType<typeof getPaymentConfig>;
@@ -89,6 +94,7 @@ export function getPaymentConfig() {
     PAYOUT_HOT_SIGNER_SECRET: processEnv.PAYOUT_HOT_SIGNER_SECRET,
     PAYOUTS_FEE_SPONSORSHIP_ENABLED: processEnv.PAYOUTS_FEE_SPONSORSHIP_ENABLED,
     PAYOUTS_FEE_SPONSORSHIP_TTL_HOURS: processEnv.PAYOUTS_FEE_SPONSORSHIP_TTL_HOURS,
+    REFERRAL_REWARD_BPS: processEnv.REFERRAL_REWARD_BPS,
   });
 
   return {
@@ -109,5 +115,6 @@ export function getPaymentConfig() {
     // Issue #1413
     feeSponsorshipEnabled: parsed.PAYOUTS_FEE_SPONSORSHIP_ENABLED,
     feeSponsorshipTtlHours: parsed.PAYOUTS_FEE_SPONSORSHIP_TTL_HOURS,
+    referralRewardBps: parsed.REFERRAL_REWARD_BPS,
   };
 }

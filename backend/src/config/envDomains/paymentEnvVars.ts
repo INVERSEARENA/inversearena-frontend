@@ -45,5 +45,11 @@ export const paymentEnvVars = {
     description: "How long a fee sponsorship offer stays valid.",
     default: "72",
     schema: int(1),
+  },
+  REFERRAL_REWARD_BPS: {
+    section: "Payouts",
+    description: "Referral reward in basis points of a qualified referee's total stake (#1907).",
+    default: "500",
+    schema: int(0, 10_000),
   }
 } satisfies Record<string, EnvVarSpec>;

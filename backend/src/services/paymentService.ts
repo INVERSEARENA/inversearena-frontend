@@ -41,6 +41,8 @@ const PayoutBreakdownSchema = z.object({
 
 const CreatePayoutRequestSchema = z.object({
   payoutId: z.string().trim().min(1).max(128),
+  payoutType: z.enum(["arena", "referral"]).default("arena"),
+  referralRewardId: z.string().trim().min(1).max(128).optional(),
   // #1632: the payout contract validates every payout against an arena. When
   // omitted, a payoutId that is itself an arena contract id (the convention
   // getClaimReadiness and the claim inbox already rely on) is used.
@@ -69,6 +71,21 @@ const CreatePayoutRequestSchema = z.object({
   // since that game-economics logic belongs to whoever produced it.
   breakdown: PayoutBreakdownSchema.optional(),
 }).transform((request, ctx) => {
+  if (request.payoutType === "referral") {
+    if (!request.referralRewardId || request.arenaId) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["referralRewardId"], message: "A referral reward id is required and arenaId must be omitted" });
+      return z.NEVER;
+    }
+    if (request.payoutId !== `referral:${request.referralRewardId}`) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["payoutId"], message: "Referral payout id must be bound to the reward id" });
+      return z.NEVER;
+    }
+    return request;
+  }
+  if (request.referralRewardId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["referralRewardId"], message: "Referral reward id is only valid for a referral payout" });
+    return z.NEVER;
+  }
   const arenaId =
     request.arenaId ?? (CONTRACT_ID_REGEX.test(request.payoutId) ? request.payoutId : undefined);
   if (!arenaId) {
@@ -219,7 +236,7 @@ export class PayoutOrchestrator {
     const transaction: TransactionRecord = {
       id: generateRecordId(),
       payoutId: request.payoutId,
-      arenaId: request.arenaId,
+      arenaId: request.arenaId ?? null,
       idempotencyKey: request.idempotencyKey,
       sourceAccount: this.config.sourceAccount,
       destinationAccount: request.destinationAccount,
