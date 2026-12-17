@@ -200,12 +200,22 @@ Accounting (who is owed what) and the yield source (where the tokens sit) are se
 
 ### Strategy interface
 
-`deposit(from, amount)`, `withdraw(to, amount) -> i128`, `total_assets() -> i128`. `contract/idle-strategy` is the reference: it holds the stake token and lets only the depositing vault withdraw.
+`deposit(from, amount)`, `withdraw(to, amount) -> i128`, `total_assets() -> i128`. `contract/idle-strategy` is the reference: it holds the stake token and lets only its bound vault deposit and withdraw.
+
+### Idle strategy
+
+- `__constructor(admin)` — runs in the deployment transaction and records the only address that may initialize the instance, so there is no front-run window.
+- `initialize(admin, vault, token)` — admin, once. Fixes the vault and token for good; emits `INIT`.
+- `deposit(from, amount)` — `from` must be the vault (`NotVault` otherwise).
+- `withdraw(to, amount) -> i128` — vault only.
+- `total_assets`, `vault`, `token`, `admin`, `version`, `storage_version` — views.
+
+Errors: `NotInitialized`, `AlreadyInitialized`, `Unauthorized`, `NotVault`, `InvalidAmount`. Deploy with `scripts/deploy-idle-strategy.sh`.
 
 ### Admin
 
 - `set_factory(factory)` — admin. `add_strategy` asks that factory `is_approved_vault`.
-- `add_strategy(strategy, cap_bps)` — admin. `cap_bps` is the strategy's share of total strategy assets (`10_000` = 100%). Rejects an address the factory has not approved.
+- `add_strategy(strategy, cap_bps)` — admin. `cap_bps` is the strategy's share of total strategy assets (`10_000` = 100%). Rejects an address the factory has not approved, and a strategy whose `vault()` or `token()` view reports a different vault or stake token.
 - `remove_strategy(strategy)` — admin, and only when `total_assets` is 0.
 - `rebalance(from, to, amount)` — admin. Pulls `amount` from `from` and deposits it into `to`, reverting if that would pass `to`'s cap.
 
@@ -216,6 +226,7 @@ Accounting (who is owed what) and the yield source (where the tokens sit) are se
 - `StrategyNotEmpty`
 - `CapExceeded`
 - `UnknownStrategy`
+- `StrategyBindingMismatch`
 
 ## Staking
 

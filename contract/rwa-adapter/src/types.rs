@@ -90,4 +90,7 @@ pub enum RwaError {
     CapExceeded = 15,
     /// Strategy address is not registered on this adapter.
     UnknownStrategy = 16,
+    /// The strategy reports a different vault or token than this adapter's, so
+    /// it would reject deposits or distort share pricing (#1882).
+    StrategyBindingMismatch = 17,
 }
