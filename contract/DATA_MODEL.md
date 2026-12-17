@@ -124,6 +124,8 @@ Source: `contract/rwa-adapter/src/storage.rs`, `contract/rwa-adapter/src/lib.rs`
 | rwa-adapter | `DataKey::_YieldReserve`, `DataKey::_PrincipalTotal` | persistent | 518,400 | 6,307,200 | read/write | Reserved and legacy totals |
 | rwa-adapter | symbol keys `RWAINIT`, `RWACONFIG`, `PADMIN` | persistent | 518,400 | 6,307,200 | read/write | Initialization, config, pending admin |
 | rwa-adapter | `ShareSupply`, `FACTORY` | instance | 518,400 | 6,307,200 | read/write | Instance total shares and factory binding |
+| rwa-adapter | `DataKey::StrategyBook(Address)` | persistent | 518,400 | 6,307,200 | read/write | What each strategy should hold, from measured transfers plus accepted yield (#1888) |
+| rwa-adapter | `DataKey::StrategySyncedAt`, `DataKey::Surplus` | instance | 518,400 | 6,307,200 | read/write | When strategy yield was last accepted, and tokens paid beyond a request (#1888) |
 
 ### Fee router
 
@@ -133,6 +135,7 @@ Source: `contract/fee-router/src/storage.rs`.
 | --- | --- | --- | ---: | ---: | --- | --- |
 | fee-router | `DataKey::Admin`, `DataKey::PendingAdmin`, `DataKey::StakingContract`, `DataKey::Treasury` | persistent | 518,400 | 6,307,200 | read/write via `RouterStorage` | Admin and routing configuration |
 | fee-router | `DataKey::StakingShareBps`, `DataKey::PendingShareChange`, `DataKey::Balance(Address)` | persistent | 518,400 | 6,307,200 | read/write via `RouterStorage` | Split config and accumulated fees |
+| fee-router | `DataKey::StorageVersion`, `DataKey::Paused`, `DataKey::PendingUpgrade` | persistent | 518,400 | 6,307,200 | read/write via `RouterStorage` | Lifecycle state (#1887). All optional: absent means layout 1, not paused, no upgrade pending |
 
 ### Staking
 

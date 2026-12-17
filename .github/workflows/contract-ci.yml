@@ -81,9 +81,9 @@ jobs:
         working-directory: ./contract
         run: cargo test --workspace
 
-      - name: Storage layout fixture smoke (#1532)
+      - name: Storage layout fixture smoke (#1532, #1887)
         working-directory: ./contract
-        run: cargo test -p arena storage_layout_
+        run: cargo test -p arena -p inverse-fee-router storage_layout_
 
       - name: Install Stellar CLI
         run: cargo install --locked stellar-cli

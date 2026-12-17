@@ -30,7 +30,7 @@ Requires Node 20+.
 | --- | --- | --- | --- |
 | Deployment manifest | `--manifest <path>` | `INVERSE_OPS_MANIFEST` | `contract/deployment-manifest.json` in the nearest ancestor |
 | RPC URL | `--rpc-url <url>` | `INVERSE_OPS_RPC_URL` | the manifest's `rpcUrl` |
-| Contract ids | `--factory`, `--oracle`, `--vault`, `--staking`, `--payout` | | the manifest's `contracts` (`vault` reads `rwa_adapter`) |
+| Contract ids | `--factory`, `--oracle`, `--vault`, `--staking`, `--payout`, `--reserve`, `--fee-router` | | the manifest's `contracts` (`vault` reads `rwa_adapter`) |
 | Contract specs | `--wasm-dir <dir>` | | fetched from the network |
 
 An arena is given either by contract id (`C...`) or by factory pool id (`7`).
@@ -100,11 +100,29 @@ the difference between the total and the sum over every factory arena
 Current rate, last reading, pending scheduled change, activation delay and
 rate limits.
 
+### `fee-router status | pause | unpause`
+
+`status` shows the router's versions, pause flag, pending upgrade and routing.
+`pause` stops `receive_fees` and `flush`; accumulated fees stay in the router
+until `unpause`. Both mutations are dry runs without `--submit`.
+
+```console
+$ inverse-ops fee-router pause                             # dry run
+$ inverse-ops --signer ledger --submit fee-router pause
+```
+
+### `fee-router propose-upgrade <wasm-hash> | upgrade <wasm-hash> | cancel-upgrade`
+
+Upgrades are timelocked. `propose-upgrade` records the hash of an uploaded
+WASM and starts the 24 hour timelock. `upgrade` applies it afterwards and must
+name the same hash. A dry run of `upgrade` before then reports
+`UpgradeTimelockPending`.
+
 ### `invoke <contract> <method> [args...]`
 
 Any method, with positional arguments encoded from the spec. `<contract>` is a
-kind (`factory`, `oracle`, `vault`, `staking`, `payout`), `arena:<id>`, or a
-raw `C...` id. Arguments are given as text:
+kind (`factory`, `oracle`, `vault`, `staking`, `payout`, `reserve`,
+`feeRouter`), `arena:<id>`, or a raw `C...` id. Arguments are given as text:
 
 | Spec type | Write it as |
 | --- | --- |
