@@ -3,6 +3,12 @@ import type { EnvVarSpec } from "../envSpec";
 import { accountId, contractId, csv, decimal, flag, int, isoTimestamp, kid, rateLimit, rotation, secretSeed, text, url } from "../envSpec";
 
 export const serverEnvVars = {
+  LOAD_TEST_BYPASS_KEY: {
+    section: "Server",
+    description: "Test-only load-test bypass key. Refused by boot in production.",
+    secret: true,
+    schema: text,
+  },
   NODE_ENV: {
     section: "Server",
     description: "Runtime mode. `test` relaxes the Stellar RPC defaults used by unit tests.",

@@ -1,10 +1,11 @@
 import { Queue } from 'bullmq';
 import type { ProofGenerationJob } from '../types/proof';
+import { env } from '../config/env';
 
 export const PROOF_QUEUE = 'proof-generation';
 
 function redisConnectionOpts() {
-  const url = process.env.REDIS_URL ?? 'redis://localhost:6379';
+  const url = env.REDIS_URL ?? 'redis://localhost:6379';
   return { url };
 }
 

@@ -13,11 +13,13 @@
  */
 
 import type { PrismaClient } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { logger } from "../utils/logger";
 import { NotificationPreferencesService } from "./notificationPreferencesService";
 import { PushService } from "./pushService";
 import { ClaimInboxService } from "./claimInboxService";
 import type { EmailNotifier } from "./email/emailNotifier";
+import { normalizeNotificationLocale, renderNotification } from "./notificationContent";
 
 export interface DigestUnclaimedItem {
   arenaId: string;
@@ -70,6 +72,12 @@ export interface WeeklyDigest {
 }
 
 export class WeeklyDigestService {
+  private metadataOf(value: Prisma.JsonValue): Prisma.JsonObject {
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value as Prisma.JsonObject
+      : {};
+  }
+
   constructor(
     private readonly prisma: PrismaClient,
     private readonly prefsService?: NotificationPreferencesService,
@@ -161,7 +169,10 @@ export class WeeklyDigestService {
     if (hostedArenas.length > 0) {
       hostSummary = {
         arenasHosted: hostedArenas.length,
-        totalParticipants: hostedArenas.reduce((acc, a) => acc + ((a as any).maxPlayers ?? 0), 0),
+        totalParticipants: hostedArenas.reduce((acc, a) => {
+          const maxPlayers = this.metadataOf(a.metadata).maxPlayers;
+          return acc + (typeof maxPlayers === "number" ? maxPlayers : 0);
+        }, 0),
         feesCollected: "0.00",
       };
     }
@@ -212,12 +223,15 @@ export class WeeklyDigestService {
         change: 0,
       },
       ...(hostSummary ? { hostSummary } : {}),
-      recommendedArenas: recommendedArenas.map((a) => ({
-        id: a.id,
-        name: (a as any).name ?? `Arena ${a.id.slice(0, 8)}`,
-        entryFee: (a as any).entryFee ?? 0,
-        stakeToken: (a as any).stakeToken ?? "USDC",
-      })),
+      recommendedArenas: recommendedArenas.map((a) => {
+        const metadata = this.metadataOf(a.metadata);
+        return {
+          id: a.id,
+          name: typeof metadata.name === "string" ? metadata.name : `Arena ${a.id.slice(0, 8)}`,
+          entryFee: typeof metadata.entryFee === "number" ? metadata.entryFee : 0,
+          stakeToken: typeof metadata.stakeToken === "string" ? metadata.stakeToken : "USDC",
+        };
+      }),
     };
   }
 
@@ -280,15 +294,22 @@ export class WeeklyDigestService {
 
     // 3. Push delivery if enabled
     if (prefs?.pushEnabled && this.pushService) {
+      const locale = normalizeNotificationLocale(prefs.emailLocale);
       const unclaimedMsg =
         digest.unclaimedFunds.count > 0
-          ? ` • ${digest.unclaimedFunds.count} unclaimed prize(s)`
+          ? locale === "es"
+            ? ` • ${digest.unclaimedFunds.count} premio(s) sin reclamar`
+            : ` • ${digest.unclaimedFunds.count} unclaimed prize(s)`
           : "";
-      const body = `${digest.results.gamesPlayed} games played, ${digest.results.gamesWon} wins${unclaimedMsg}.`;
+      const body = `${renderNotification(locale, "digest.body", {
+        gamesPlayed: digest.results.gamesPlayed,
+        gamesWon: digest.results.gamesWon,
+        unclaimed: unclaimedMsg,
+      })}.`;
 
       try {
-        await (this.pushService as any).sendPushToUser(digest.userId, {
-          title: "Your Weekly Arena Digest",
+        await this.pushService.sendPushToUser(digest.userId, {
+          title: renderNotification(locale, "digest.title"),
           body,
           url: "/dashboard",
           tag: dedupeKey,
