@@ -549,7 +549,7 @@ model ArenaMessage {
   id          String   @id @default(uuid())
   arenaId     String   @map("arena_id")
   userId      String   @map("user_id")
-  messageType String   @default("chat") // chat | reaction
+  messageType String   @default("chat") @map("message_type") // chat | reaction
   content     String // Chat text or emoji
   status      String   @default("active") // active | muted | deleted
   reportCount Int      @default(0) @map("report_count")
@@ -609,7 +609,7 @@ model Clan {
   totalWins    Int      @default(0) @map("total_wins")
   totalStaked  Float    @default(0) @map("total_staked")
   avgWinRate   Float    @default(0) @map("avg_win_rate")
-  joinPolicy   String   @default("open") // open | invite_only
+  joinPolicy   String   @default("open") @map("join_policy") // open | invite_only
   description  String?
   imageUrl     String?  @map("image_url")
   createdAt    DateTime @default(now()) @map("created_at")

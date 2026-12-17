@@ -1,4 +1,5 @@
 import type { RetentionConfig } from "../config/workerConfig";
+import { renderUserDataMarkdown } from "../services/userDataRegistry";
 
 export type RetentionStrategy = "delete" | "archive" | "pseudonymize" | "partition";
 export interface RetentionPolicy {
@@ -44,5 +45,6 @@ export function renderRetentionPolicyMarkdown(): string {
     "",
     "Policies may declare an explicit legal-hold column and always preserve open work: pending notifications, pending webhook retries, pending moderation reports, and active chat are excluded by their policy filters.",
     "",
+    renderUserDataMarkdown(),
   ].join("\n");
 }
