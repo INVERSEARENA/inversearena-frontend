@@ -4,6 +4,19 @@
 //! `total_assets`. Where the tokens sit is a `Strategy`: `deposit`,
 //! `withdraw`, and `total_assets`. Arenas keep calling `deposit`,
 //! `withdraw`, `withdraw_all`, and `balance_of`.
+//!
+//! Strategies are not trusted (#1888):
+//!
+//! - Every `deposit` and `withdraw` is measured by the adapter's own token
+//!   balance before and after the call. Return values are ignored.
+//! - The adapter keeps a book per strategy: what it moved in and out, plus
+//!   yield accepted at past syncs. A `total_assets` report counts only up to
+//!   the book plus the yield cap (`YIELD_CAP_BPS` of all booked assets per
+//!   `YIELD_PERIOD_SECS` since the last sync).
+//! - Reporting more than that aborts `sync` and a `rebalance` into the
+//!   strategy. Player deposits and withdrawals, and a `rebalance` out, use
+//!   the capped value instead: tokens can be sent to a strategy by anyone, so
+//!   aborting there would let a donation lock every player's funds.
 
 use crate::events;
 use crate::storage::RwaStorage;
@@ -11,6 +24,14 @@ use crate::types::{RwaError, StrategyRecord};
 use soroban_sdk::{Address, Env, Vec, contractclient, token};
 
 const BPS: i128 = 10_000;
+
+/// Yield accepted per period, as a fraction of all booked assets: 1% a day.
+pub const YIELD_CAP_BPS: i128 = 100;
+pub const YIELD_PERIOD_SECS: u64 = 86_400;
+
+/// Largest amount moved to test the stake token for transfer fees. Big enough
+/// that a fee of one basis point is not rounded away.
+const FEE_PROBE_AMOUNT: i128 = 10_000;
 
 /// Client for a yield source. `IdleStrategy` is the reference implementation.
 #[contractclient(name = "StrategyClient")]
@@ -26,13 +47,158 @@ pub trait ApprovedVault {
     fn is_approved_vault(env: Env, vault: Address) -> bool;
 }
 
-pub fn total_assets(env: &Env) -> i128 {
-    let mut sum = 0i128;
+fn reported_assets(env: &Env, strategy: &Address) -> i128 {
+    StrategyClient::new(env, strategy).total_assets().max(0)
+}
+
+/// A strategy registered before books were kept starts from its own report,
+/// the only record there is of what it holds.
+fn book_of(env: &Env, strategy: &Address) -> i128 {
+    RwaStorage::strategy_book(env, strategy).unwrap_or_else(|| reported_assets(env, strategy))
+}
+
+/// How far above its book each strategy may currently report.
+pub fn yield_allowance(env: &Env) -> i128 {
+    let mut booked = 0i128;
     for strategy in RwaStorage::load_strategies(env).iter() {
-        let assets = StrategyClient::new(env, &strategy.address).total_assets();
-        sum = sum.saturating_add(assets);
+        booked = booked.saturating_add(book_of(env, &strategy.address));
+    }
+    let now = env.ledger().timestamp();
+    let elapsed = now.saturating_sub(RwaStorage::strategy_synced_at(env).unwrap_or(now));
+    let periods = (elapsed / YIELD_PERIOD_SECS).max(1) as i128;
+    booked.saturating_mul(YIELD_CAP_BPS).saturating_mul(periods) / BPS
+}
+
+/// The part of a strategy's report the adapter believes.
+fn credited_assets(env: &Env, strategy: &Address, allowance: i128) -> i128 {
+    let ceiling = book_of(env, strategy).saturating_add(allowance);
+    reported_assets(env, strategy).min(ceiling)
+}
+
+/// Like `credited_assets`, but a report above the ceiling is an error.
+pub fn checked_assets(env: &Env, strategy: &Address, allowance: i128) -> Result<i128, RwaError> {
+    let reported = reported_assets(env, strategy);
+    if reported > book_of(env, strategy).saturating_add(allowance) {
+        return Err(RwaError::StrategyOverReported);
+    }
+    Ok(reported)
+}
+
+pub fn total_assets(env: &Env) -> i128 {
+    let allowance = yield_allowance(env);
+    let mut sum = RwaStorage::surplus(env);
+    for strategy in RwaStorage::load_strategies(env).iter() {
+        sum = sum.saturating_add(credited_assets(env, &strategy.address, allowance));
     }
     sum
+}
+
+/// Check every strategy's report and, once per period, accept the yield in
+/// it. A loss leaves the book alone, so a strategy can recover up to what it
+/// was given without counting as yield.
+pub fn sync(env: &Env) -> Result<(), RwaError> {
+    let now = env.ledger().timestamp();
+    let allowance = yield_allowance(env);
+    // Accepting more often would let repeated syncs compound the cap.
+    let accept = match RwaStorage::strategy_synced_at(env) {
+        Some(last) => now.saturating_sub(last) >= YIELD_PERIOD_SECS,
+        None => true,
+    };
+    for strategy in RwaStorage::load_strategies(env).iter() {
+        let reported = checked_assets(env, &strategy.address, allowance)?;
+        if accept {
+            let book = book_of(env, &strategy.address).max(reported);
+            RwaStorage::set_strategy_book(env, &strategy.address, book);
+        }
+    }
+    if accept {
+        RwaStorage::set_strategy_synced_at(env, now);
+    }
+    Ok(())
+}
+
+/// Hand `amount` to a strategy and confirm it took exactly that.
+pub fn push_to(env: &Env, strategy: &Address, amount: i128) -> Result<(), RwaError> {
+    let token = token::TokenClient::new(env, &RwaStorage::load_config(env)?.stake_token);
+    let adapter = env.current_contract_address();
+    let book = book_of(env, strategy);
+    let before = token.balance(&adapter);
+    StrategyClient::new(env, strategy).deposit(&adapter, &amount);
+    if before.checked_sub(token.balance(&adapter)) != Some(amount) {
+        return Err(RwaError::StrategyDepositMismatch);
+    }
+    let book = book.checked_add(amount).ok_or(RwaError::ArithmeticOverflow)?;
+    RwaStorage::set_strategy_book(env, strategy, book);
+    Ok(())
+}
+
+/// Ask a strategy for `amount` and return what actually arrived, which is
+/// never less. A strategy may round its payment up; the caller accounts for
+/// the extra. `None` means the strategy reverted and nothing moved.
+pub fn pull_from(env: &Env, strategy: &Address, amount: i128) -> Result<Option<i128>, RwaError> {
+    let token = token::TokenClient::new(env, &RwaStorage::load_config(env)?.stake_token);
+    let adapter = env.current_contract_address();
+    let book = book_of(env, strategy);
+    let reported = reported_assets(env, strategy);
+    let before = token.balance(&adapter);
+    if StrategyClient::new(env, strategy).try_withdraw(&adapter, &amount).is_err() {
+        return Ok(None);
+    }
+    let received = token.balance(&adapter).saturating_sub(before);
+    if received < amount {
+        return Err(RwaError::StrategyShortPaid);
+    }
+    RwaStorage::set_strategy_book(env, strategy, book_after(book, reported, received)?);
+    Ok(Some(received))
+}
+
+/// The book left after `received` came out of a strategy. One that had lost
+/// part of its book gives up a proportional share of it, so paying out all it
+/// has left empties the book too.
+fn book_after(book: i128, reported: i128, received: i128) -> Result<i128, RwaError> {
+    if reported >= book {
+        return Ok(book.saturating_sub(received).max(0));
+    }
+    if received >= reported {
+        return Ok(0);
+    }
+    book.checked_mul(reported - received)
+        .and_then(|v| v.checked_div(reported))
+        .ok_or(RwaError::ArithmeticOverflow)
+}
+
+/// Reject a stake token that takes a fee on transfer: every balance delta
+/// above would then be short.
+///
+/// The test needs some tokens to move: a transfer from the adapter to itself,
+/// or a round trip from the admin. If neither holds any, it is left to the
+/// first deposit, which measures what arrives in the same way.
+pub fn reject_transfer_fees(env: &Env, admin: &Address) -> Result<(), RwaError> {
+    let token = token::TokenClient::new(env, &RwaStorage::load_config(env)?.stake_token);
+    let adapter = env.current_contract_address();
+    let held = token.balance(&adapter);
+    if held > 0 {
+        token.transfer(&adapter, &adapter, &held.min(FEE_PROBE_AMOUNT));
+        return require_balance(&token, &adapter, held);
+    }
+    let amount = token.balance(admin).min(FEE_PROBE_AMOUNT);
+    if amount > 0 {
+        token.transfer(admin, &adapter, &amount);
+        require_balance(&token, &adapter, amount)?;
+        token.transfer(&adapter, admin, &amount);
+    }
+    Ok(())
+}
+
+fn require_balance(
+    token: &token::TokenClient,
+    holder: &Address,
+    expected: i128,
+) -> Result<(), RwaError> {
+    if token.balance(holder) != expected {
+        return Err(RwaError::FeeOnTransferToken);
+    }
+    Ok(())
 }
 
 pub fn shares_value(env: &Env, user: &Address) -> i128 {
@@ -68,10 +234,22 @@ pub fn deposit(env: &Env, from: &Address, amount: i128) -> Result<(), RwaError> 
         return Err(RwaError::InvalidAmount);
     }
 
+    // An idle pool has no yield to accept; start the clock with its first
+    // deposit so the cap does not build up while it is empty.
+    if supply == 0 {
+        RwaStorage::set_strategy_synced_at(env, env.ledger().timestamp());
+    }
+
     let token = token::TokenClient::new(env, &config.stake_token);
     let adapter = env.current_contract_address();
+    let before = token.balance(&adapter);
     token.transfer(from, &adapter, &amount);
-    allocate(env, &adapter, amount)?;
+    require_balance(
+        &token,
+        &adapter,
+        before.checked_add(amount).ok_or(RwaError::ArithmeticOverflow)?,
+    )?;
+    allocate(env, amount)?;
 
     let next_user = RwaStorage::user_shares(env, from)
         .checked_add(minted)
@@ -137,8 +315,9 @@ pub fn withdraw(env: &Env, from: &Address, amount: i128) -> Result<i128, RwaErro
 }
 
 /// Pull `owed` from strategies in registration order, then pay `from`.
-/// A reverting strategy is skipped. If the rest cannot cover `owed`, the
-/// call returns an error and the host rolls the attempt back.
+/// A reverting strategy is skipped; one that pays less than it was asked for
+/// aborts the call. If the rest cannot cover `owed`, the call returns an
+/// error and the host rolls the attempt back.
 fn settle(env: &Env, from: &Address, burn: i128, owed: i128) -> Result<i128, RwaError> {
     env.current_contract_address().require_auth();
     let config = RwaStorage::load_config(env)?;
@@ -155,7 +334,8 @@ fn settle(env: &Env, from: &Address, burn: i128, owed: i128) -> Result<i128, Rwa
     Ok(owed)
 }
 
-fn allocate(env: &Env, adapter: &Address, amount: i128) -> Result<(), RwaError> {
+fn allocate(env: &Env, amount: i128) -> Result<(), RwaError> {
+    let allowance = yield_allowance(env);
     let assets_now = total_assets(env);
     let total_after = assets_now
         .checked_add(amount)
@@ -165,8 +345,7 @@ fn allocate(env: &Env, adapter: &Address, amount: i128) -> Result<(), RwaError> 
         if left == 0 {
             break;
         }
-        let client = StrategyClient::new(env, &strategy.address);
-        let held = client.total_assets();
+        let held = credited_assets(env, &strategy.address, allowance);
         let cap = total_after
             .checked_mul(strategy.cap_bps as i128)
             .and_then(|v| v.checked_div(BPS))
@@ -176,7 +355,7 @@ fn allocate(env: &Env, adapter: &Address, amount: i128) -> Result<(), RwaError> 
             continue;
         }
         let take = if room < left { room } else { left };
-        client.deposit(adapter, &take);
+        push_to(env, &strategy.address, take)?;
         left -= take;
     }
     if left > 0 {
@@ -187,32 +366,29 @@ fn allocate(env: &Env, adapter: &Address, amount: i128) -> Result<(), RwaError> 
 }
 
 fn pull(env: &Env, need: i128) -> Result<(), RwaError> {
-    let config = RwaStorage::load_config(env)?;
-    let token = token::TokenClient::new(env, &config.stake_token);
-    let adapter = env.current_contract_address();
-    let mut left = need;
+    let allowance = yield_allowance(env);
+    let surplus = RwaStorage::surplus(env);
+    let mut left = need.saturating_sub(surplus);
     for strategy in RwaStorage::load_strategies(env).iter() {
-        if left == 0 {
+        if left <= 0 {
             break;
         }
-        let client = StrategyClient::new(env, &strategy.address);
-        let available = client.total_assets();
+        let available = credited_assets(env, &strategy.address, allowance);
         if available <= 0 {
             continue;
         }
         let take = if available < left { available } else { left };
-        let before = token.balance(&adapter);
-        if client.try_withdraw(&adapter, &take).is_err() {
-            continue;
+        if let Some(received) = pull_from(env, &strategy.address, take)? {
+            left = left.saturating_sub(received);
         }
-        let got = token.balance(&adapter).saturating_sub(before);
-        left = left.saturating_sub(got);
     }
     if left > 0 {
-        Err(RwaError::InsufficientBalance)
-    } else {
-        Ok(())
+        return Err(RwaError::InsufficientBalance);
     }
+    // Whatever is left over, from before or from rounding up, is still the
+    // depositors'.
+    RwaStorage::set_surplus(env, left.saturating_neg());
+    Ok(())
 }
 
 pub fn require_known(list: &Vec<StrategyRecord>, strategy: &Address) -> Result<(), RwaError> {

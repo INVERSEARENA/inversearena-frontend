@@ -402,6 +402,12 @@ impl RwaAdapter {
                 return Err(RwaError::InvalidAmount);
             }
         }
+        strategy::reject_transfer_fees(&env, &config.admin)?;
+        if list.is_empty() {
+            RwaStorage::set_strategy_synced_at(&env, env.ledger().timestamp());
+        }
+        // Whatever it already holds did not come from this adapter.
+        RwaStorage::set_strategy_book(&env, &strategy, 0);
         list.push_back(types::StrategyRecord {
             address: strategy.clone(),
             cap_bps,
@@ -427,12 +433,18 @@ impl RwaAdapter {
             }
         }
         RwaStorage::save_strategies(&env, &next);
+        RwaStorage::remove_strategy_book(&env, &strategy);
         events::strategy_removed(&env, &strategy);
         Ok(())
     }
 
     /// Move `amount` of the stake token from one strategy to another.
     /// The destination must still be inside its cap afterwards.
+    ///
+    /// Both legs are measured by the adapter's token balance (#1888). If
+    /// `from` pays more than `amount`, all of it moves. A destination that
+    /// reports more assets than it can have is refused; a source that does is
+    /// not, so it can be emptied.
     pub fn rebalance(env: Env, from: Address, to: Address, amount: i128) -> Result<(), RwaError> {
         let config = RwaStorage::load_config(&env)?;
         config.admin.require_auth();
@@ -443,8 +455,10 @@ impl RwaAdapter {
         let list = RwaStorage::load_strategies(&env);
         strategy::require_known(&list, &from)?;
         strategy::require_known(&list, &to)?;
-        let adapter = env.current_contract_address();
-        strategy::StrategyClient::new(&env, &from).withdraw(&adapter, &amount);
+        let allowance = strategy::yield_allowance(&env);
+        strategy::checked_assets(&env, &to, allowance)?;
+        let amount = strategy::pull_from(&env, &from, amount)?
+            .ok_or(RwaError::InsufficientBalance)?;
         // `amount` is sitting in the adapter, so strategy totals no longer
         // include it. Caps are a fraction of the whole pool, including it.
         let assets = strategy::total_assets(&env)
@@ -453,7 +467,7 @@ impl RwaAdapter {
         let mut room = 0i128;
         for record in list.iter() {
             if record.address == to {
-                let held = strategy::StrategyClient::new(&env, &to).total_assets();
+                let held = strategy::checked_assets(&env, &to, allowance)?;
                 let cap = assets
                     .checked_mul(record.cap_bps as i128)
                     .and_then(|v| v.checked_div(10_000))
@@ -464,7 +478,7 @@ impl RwaAdapter {
         if amount > room {
             return Err(RwaError::CapExceeded);
         }
-        strategy::StrategyClient::new(&env, &to).deposit(&adapter, &amount);
+        strategy::push_to(&env, &to, amount)?;
         events::rebalanced(&env, &from, &to, amount);
         Ok(())
     }
@@ -475,8 +489,12 @@ impl RwaAdapter {
 
     /// Checkpoint the index using the previous rate, then begin applying the
     /// oracle's current rate from this ledger onward.
+    ///
+    /// With strategies registered, also check their reported assets and
+    /// accept their yield, at most once per `YIELD_PERIOD_SECS` (#1888).
     pub fn sync(env: Env) -> Result<(), RwaError> {
         let config = RwaStorage::load_config(&env)?;
+        strategy::sync(&env)?;
         let index = Self::accrue_index(&env, &config)?;
         env.events().publish((soroban_sdk::symbol_short!("sync"),), index.value);
         Ok(())
