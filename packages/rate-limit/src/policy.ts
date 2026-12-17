@@ -54,6 +54,16 @@ export const DEFAULT_POLICY_TABLE: Record<RouteClass, RateLimitPolicyConfig> = {
     points: 20,
     durationSeconds: 60,
   },
+  ARENA_CHAT_USER: {
+    keyPrefix: "rl:arena-chat:user",
+    points: 10,
+    durationSeconds: 60,
+  },
+  ARENA_CHAT_ARENA: {
+    keyPrefix: "rl:arena-chat:arena",
+    points: 120,
+    durationSeconds: 60,
+  },
 };
 
 /**
@@ -111,6 +121,18 @@ export function getRoutePolicy(routeClass: RouteClass): RateLimitPolicyConfig {
         keyPrefix: process.env.RATE_LIMIT_WALLET_ROLE_PREFIX ?? base.keyPrefix,
         points: readPositiveInt("RATE_LIMIT_WALLET_ROLE_POINTS", base.points),
         durationSeconds: readPositiveInt("RATE_LIMIT_WALLET_ROLE_WINDOW_SECONDS", base.durationSeconds),
+      };
+    case "ARENA_CHAT_USER":
+      return {
+        keyPrefix: process.env.RATE_LIMIT_ARENA_CHAT_USER_PREFIX ?? base.keyPrefix,
+        points: readPositiveInt("RATE_LIMIT_ARENA_CHAT_USER_POINTS", base.points),
+        durationSeconds: readPositiveInt("RATE_LIMIT_ARENA_CHAT_USER_WINDOW_SECONDS", base.durationSeconds),
+      };
+    case "ARENA_CHAT_ARENA":
+      return {
+        keyPrefix: process.env.RATE_LIMIT_ARENA_CHAT_ARENA_PREFIX ?? base.keyPrefix,
+        points: readPositiveInt("RATE_LIMIT_ARENA_CHAT_ARENA_POINTS", base.points),
+        durationSeconds: readPositiveInt("RATE_LIMIT_ARENA_CHAT_ARENA_WINDOW_SECONDS", base.durationSeconds),
       };
   }
 }

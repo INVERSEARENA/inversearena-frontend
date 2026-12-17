@@ -6,7 +6,9 @@ export type RouteClass =
   | "ARENAS_SYNC_PLAYERS"
   | "ARENAS_RESERVATION"
   | "SIMULATIONS"
-  | "ADMIN_WALLET_ROLE";
+  | "ADMIN_WALLET_ROLE"
+  | "ARENA_CHAT_USER"
+  | "ARENA_CHAT_ARENA";
 
 export interface RateLimitPolicyConfig {
   keyPrefix: string;

@@ -1,14 +1,80 @@
 import { prisma } from "../db/prisma";
 import type { ArenaMessage, MessageReport } from "@prisma/client";
-import { RateLimiter } from "../utils/rateLimiter";
+import {
+  consumeRateLimitKeys,
+  getRateLimiter,
+  getRoutePolicy,
+  type RateLimitPolicyConfig,
+} from "@inversearena/rate-limit";
 
-const MESSAGE_RATE_LIMIT = 10; // messages per minute
 const MESSAGE_MAX_LENGTH = 200;
 const REACTION_MAX_LENGTH = 2; // emoji length
 
-const messageLimiters = new Map<string, RateLimiter>();
+export interface ArenaChatLimiter {
+  consume(input: {
+    arenaId: string;
+    userId: string;
+    messageType: "chat" | "reaction";
+  }): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
+}
+
+export interface ArenaMessageServiceOptions {
+  limiter?: ArenaChatLimiter;
+  now?: () => number;
+}
+
+export class RateLimitExceededError extends Error {
+  readonly retryAfterSeconds: number;
+  readonly code = "CHAT_RATE_LIMITED";
+
+  constructor(retryAfterSeconds: number) {
+    super("Rate limit exceeded");
+    this.name = "RateLimitExceededError";
+    this.retryAfterSeconds = Math.max(1, Math.ceil(retryAfterSeconds));
+  }
+}
+
+function createDefaultLimiter(): ArenaChatLimiter {
+  return {
+    async consume({ arenaId, userId, messageType }) {
+      // Reactions can be budgeted separately in policy config via env overrides.
+      const userPolicy: RateLimitPolicyConfig =
+        messageType === "reaction"
+          ? { ...getRoutePolicy("ARENA_CHAT_USER"), keyPrefix: `${getRoutePolicy("ARENA_CHAT_USER").keyPrefix}:reaction` }
+          : getRoutePolicy("ARENA_CHAT_USER");
+      const arenaPolicy: RateLimitPolicyConfig =
+        messageType === "reaction"
+          ? { ...getRoutePolicy("ARENA_CHAT_ARENA"), keyPrefix: `${getRoutePolicy("ARENA_CHAT_ARENA").keyPrefix}:reaction` }
+          : getRoutePolicy("ARENA_CHAT_ARENA");
+
+      const userLimiter = getRateLimiter(userPolicy);
+      const arenaLimiter = getRateLimiter(arenaPolicy);
+
+      // Enforce per-user first, then per-arena flood cap. Keys are bounded (no per-user in-memory map).
+      const userDecision = await consumeRateLimitKeys(
+        userLimiter,
+        [`user:${userId}`],
+        userPolicy.durationSeconds,
+      );
+      if (!userDecision.allowed) return userDecision;
+
+      const arenaDecision = await consumeRateLimitKeys(
+        arenaLimiter,
+        [`arena:${arenaId}`],
+        arenaPolicy.durationSeconds,
+      );
+      return arenaDecision;
+    },
+  };
+}
 
 export class ArenaMessageService {
+  private readonly limiter: ArenaChatLimiter;
+
+  constructor(options: ArenaMessageServiceOptions = {}) {
+    this.limiter = options.limiter ?? createDefaultLimiter();
+  }
+
   private getProfanityFilter(): (text: string) => string {
     // Simple profanity list - can be expanded
     const profanityList = ["badword1", "badword2"];
@@ -22,23 +88,25 @@ export class ArenaMessageService {
     };
   }
 
-  private getRateLimiter(userId: string): RateLimiter {
-    if (!messageLimiters.has(userId)) {
-      messageLimiters.set(userId, new RateLimiter(MESSAGE_RATE_LIMIT, 60000)); // 60 seconds
-    }
-    return messageLimiters.get(userId)!;
-  }
-
   async postMessage(
     arenaId: string,
     userId: string,
     content: string,
     messageType: "chat" | "reaction" = "chat",
   ): Promise<ArenaMessage | null> {
-    // Rate limiting
-    const limiter = this.getRateLimiter(userId);
-    if (!limiter.tryConsume(1)) {
-      throw new Error("Rate limit exceeded");
+    // Rejected before consuming budget (banned/blocked participants should not drain limits).
+    // NOTE: arena-level ban model is not present in this schema snapshot; this hook is the enforcement point.
+    const participant = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true },
+    });
+    if (!participant) {
+      throw new Error("User not found");
+    }
+
+    const decision = await this.limiter.consume({ arenaId, userId, messageType });
+    if (!decision.allowed) {
+      throw new RateLimitExceededError(decision.retryAfterSeconds);
     }
 
     // Validation

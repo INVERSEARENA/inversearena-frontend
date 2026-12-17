@@ -13,6 +13,13 @@ import { prisma } from "../db/prisma";
 import { CreatorService, type CreatorAction } from "../services/creatorService";
 import { apiError } from "../utils/apiError";
 
+const EarningsQuerySchema = z.object({
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  cursor: z.string().optional(),
+});
+
 const QuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
   cursor: z.string().optional(),
@@ -123,6 +130,49 @@ export function createCreatorRouter(authMiddleware: RequestHandler): Router {
       } catch (err: any) {
         throw apiError(400, "CREATOR_ACTION_FAILED", err.message || "Action failed");
       }
+    }),
+  );
+
+
+  /**
+   * GET /api/creator/earnings
+   * Host earnings ledger with per-asset totals and keyset pagination (#1898, partial).
+   */
+  router.get(
+    "/earnings",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const walletAddress = req.user?.id;
+      if (!walletAddress) {
+        throw apiError(401, "UNAUTHORIZED", "Wallet authentication required");
+      }
+      const { from, to, limit, cursor } = EarningsQuerySchema.parse(req.query);
+      const result = await creatorService.listHostEarnings(walletAddress, { from, to, limit, cursor });
+      res.json(result);
+    }),
+  );
+
+  /**
+   * GET /api/creator/earnings.csv
+   * Streams host earnings rows (no full buffering) (#1898, partial).
+   */
+  router.get(
+    "/earnings.csv",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const walletAddress = req.user?.id;
+      if (!walletAddress) {
+        throw apiError(401, "UNAUTHORIZED", "Wallet authentication required");
+      }
+      const { from, to } = EarningsQuerySchema.omit({ limit: true, cursor: true }).parse(req.query);
+
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", 'attachment; filename="host-earnings.csv"');
+
+      for await (const chunk of creatorService.streamHostEarningsCsv(walletAddress, { from, to })) {
+        res.write(chunk);
+      }
+      res.end();
     }),
   );
 

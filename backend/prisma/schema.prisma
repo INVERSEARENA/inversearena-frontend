@@ -599,12 +599,60 @@ model Clan {
 
   members ClanMember[]
 
-  @@index([createdAt(sort: Desc)])
+  @@index([ownerAddress])
   @@index([totalWins(sort: Desc)])
   @@map("clans")
 }
 
-// Clan membership records (#1725)
+model ClanMember {
+  id        String   @id @default(uuid())
+  clanId    String   @map("clan_id")
+  userId    String   @unique @map("user_id")
+  role      String   @default("member") // owner | admin | member
+  joinedAt  DateTime @default(now()) @map("joined_at")
+
+  clan Clan @relation(fields: [clanId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([clanId])
+  @@map("clan_members")
+}
+
+// Host earnings ledger (#1898). Idempotent on (arenaId, kind, txHash, asset).
+model HostEarning {
+  id        String   @id @default(uuid())
+  hostWallet String  @map("host_wallet")
+  arenaId   String   @map("arena_id")
+  kind      String   // host_fee | creator_stake_refund | sponsored_boost_payout
+  asset     String
+  amount    String   // decimal string (stroops/atomic units) to avoid float precision loss
+  ledger    Int?
+  txHash    String?  @map("tx_hash")
+  occurredAt DateTime @default(now()) @map("occurred_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([arenaId, kind, txHash, asset])
+  @@index([hostWallet, occurredAt(sort: Desc), id(sort: Desc)])
+  @@index([arenaId])
+  @@map("host_earnings")
+}
+
+// Player skill rating (#1900). Updated by ratingWorker from settled arenas only.
+model PlayerRating {
+  id          String   @id @default(uuid())
+  userId      String   @unique @map("user_id")
+  rating      Float    @default(1500)
+  deviation   Float    @default(350) // Glicko-2 RD; high = provisional
+  volatility  Float    @default(0.06)
+  gamesPlayed Int      @default(0) @map("games_played")
+  provisional Boolean  @default(true)
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([rating(sort: Desc)])
+  @@map("player_ratings")
+}
+
 model ClanMember {
   id        String   @id @default(uuid())
   clanId    String   @map("clan_id")

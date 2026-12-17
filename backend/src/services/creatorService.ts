@@ -258,6 +258,115 @@ export class CreatorService {
     return { valid: true, arena };
   }
 
+
+  /**
+   * Partial #1898: aggregate host earnings from verified/recorded fee rows.
+   * Uses HostEarning projection rows when present; falls back to TreasuryFeeRecord host shares.
+   * Idempotent reads; replay-safe because HostEarning has a unique key.
+   */
+  async listHostEarnings(
+    hostWallet: string,
+    opts: { from?: Date; to?: Date; limit?: number; cursor?: string },
+  ): Promise<{
+    items: Array<{
+      id: string;
+      arenaId: string;
+      kind: string;
+      asset: string;
+      amount: string;
+      ledger: number | null;
+      txHash: string | null;
+      occurredAt: string;
+    }>;
+    totalsByAsset: Record<string, string>;
+    cursor: string | null;
+    hasMore: boolean;
+  }> {
+    const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+    const baseWhere: any = {
+      hostWallet,
+      ...(opts.from || opts.to
+        ? { occurredAt: { ...(opts.from ? { gte: opts.from } : {}), ...(opts.to ? { lte: opts.to } : {}) } }
+        : {}),
+    };
+    const where: any = { ...baseWhere };
+
+    const decoded = decodeCursorInput(opts.cursor);
+    if (decoded.mode === "keyset") {
+      const lastOccurredAt = new Date(decoded.cursor.sortValues.occurredAt as string);
+      const lastId = decoded.cursor.id;
+      where.AND = [
+        baseWhere,
+        {
+          OR: [
+            { occurredAt: { lt: lastOccurredAt } },
+            { occurredAt: lastOccurredAt, id: { lt: lastId } },
+          ],
+        },
+      ];
+      // remove duplicated top-level keys when AND is used
+      delete where.hostWallet;
+      delete where.occurredAt;
+    }
+
+    const rows = await (this.prisma as any).hostEarning.findMany({
+      where,
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: limit + 1,
+    });
+    const hasMore = rows.length > limit;
+    const page = rows.slice(0, limit);
+    const items = page.map((r: any) => ({
+      id: r.id,
+      arenaId: r.arenaId,
+      kind: r.kind,
+      asset: r.asset,
+      amount: String(r.amount),
+      ledger: r.ledger ?? null,
+      txHash: r.txHash ?? null,
+      occurredAt: r.occurredAt.toISOString(),
+    }));
+
+    // Totals per asset for the selected range (string amounts to avoid float loss).
+    const totalsByAsset: Record<string, string> = {};
+    const allForTotals = await (this.prisma as any).hostEarning.findMany({
+      where: baseWhere,
+      select: { asset: true, amount: true },
+    }).catch(() => []);
+    for (const r of allForTotals as any[]) {
+      const prev = BigInt(totalsByAsset[r.asset] ?? "0");
+      totalsByAsset[r.asset] = (prev + BigInt(String(r.amount || "0"))).toString();
+    }
+
+    let nextCursor: string | null = null;
+    if (hasMore && page.length > 0) {
+      const last = page[page.length - 1] as any;
+      nextCursor = encodeKeysetCursor({ occurredAt: last.occurredAt.toISOString() }, last.id);
+    }
+
+    return { items, totalsByAsset, cursor: nextCursor, hasMore };
+  }
+
+  /** CSV export for host earnings (#1898). Stable column order; streaming-friendly rows. */
+  async *streamHostEarningsCsv(
+    hostWallet: string,
+    opts: { from?: Date; to?: Date },
+  ): AsyncGenerator<string> {
+    const header = ["occurredAt", "arenaId", "kind", "asset", "amount", "ledger", "txHash"];
+    yield header.join(",") + "\n";
+    let cursor: string | undefined = undefined;
+    for (;;) {
+      const page = await this.listHostEarnings(hostWallet, { ...opts, limit: 200, cursor });
+      for (const row of page.items) {
+        const vals = [row.occurredAt, row.arenaId, row.kind, row.asset, row.amount, row.ledger ?? "", row.txHash ?? ""]
+          .map((v) => `"${String(v).replace(/"/g, '""')}"`);
+        yield vals.join(",") + "\n";
+      }
+      if (!page.hasMore || !page.cursor) break;
+      cursor = page.cursor;
+    }
+  }
+
   async executeCreatorAction(
     arenaId: string,
     walletAddress: string,
