@@ -1,5 +1,6 @@
 import { Schema, model, type Document } from "mongoose";
 import type { IntentKind, IntentStatus, TransactionIntentRecord } from "../../types/transactionIntent";
+import { env } from "../../config/env";
 
 export interface TransactionIntentDocument extends Omit<TransactionIntentRecord, "id"> {
   _id: string;
@@ -8,7 +9,7 @@ export interface TransactionIntentDocument extends Omit<TransactionIntentRecord,
 const TransactionIntentSchema = new Schema<TransactionIntentDocument>(
   {
     _id: { type: String, required: true },
-    network: { type: String, required: true, default: process.env.STELLAR_NETWORK_PASSPHRASE || "Test SDF Network ; September 2015", index: true },
+    network: { type: String, required: true, default: env.STELLAR_NETWORK_PASSPHRASE || "Test SDF Network ; September 2015", index: true },
     idempotencyKey: { type: String, required: true },
     kind: {
       type: String,

@@ -5,6 +5,7 @@
  */
 
 import type { PrismaClient } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { decodeCursorInput, encodeKeysetCursor } from "../utils/keysetPagination";
 import { apiError } from "../utils/apiError";
 import { getConfiguredNetwork } from "../config/network";
@@ -17,6 +18,11 @@ export interface ListArenasOptions {
 }
 
 export class ArenaQueryService {
+  private metadataOf(value: Prisma.JsonValue): Record<string, unknown> {
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value as Prisma.JsonObject
+      : {};
+  }
   constructor(private readonly prisma: PrismaClient) {}
 
   async listArenas(options: ListArenasOptions = {}) {
@@ -26,7 +32,7 @@ export class ArenaQueryService {
 
     const decoded = decodeCursorInput(options.cursor);
 
-    const where: any = { network: getConfiguredNetwork() };
+    const where: Prisma.ArenaWhereInput = { network: getConfiguredNetwork() };
 
     if (filter !== "all") {
       where.status = filter === "active" ? "ACTIVE" : filter === "pending" ? "PENDING" : "CLOSED";
@@ -35,7 +41,7 @@ export class ArenaQueryService {
     let skip: number | undefined = undefined;
 
     if (decoded.mode === "keyset") {
-      const lastCreatedAt = new Date(decoded.cursor.sortValues.createdAt as string);
+      const lastCreatedAt = new Date(String(decoded.cursor.sortValues.createdAt));
       const lastId = decoded.cursor.id;
       where.OR = [
         { createdAt: { lt: lastCreatedAt } },
@@ -63,11 +69,11 @@ export class ArenaQueryService {
     if (search) {
       const searchLower = search.toLowerCase();
       pageRows = pageRows.filter((arena) => {
-        const metadata = arena.metadata as any;
+        const metadata = this.metadataOf(arena.metadata);
         return (
           arena.id.toLowerCase().includes(searchLower) ||
-          metadata?.number?.toLowerCase().includes(searchLower) ||
-          metadata?.name?.toLowerCase().includes(searchLower)
+          (typeof metadata.number === "string" && metadata.number.toLowerCase().includes(searchLower)) ||
+          (typeof metadata.name === "string" && metadata.name.toLowerCase().includes(searchLower))
         );
       });
     }
@@ -85,21 +91,24 @@ export class ArenaQueryService {
     }
 
     return {
-      items: items.map((arena) => ({
-        id: arena.id,
-        network: arena.network,
-        number: (arena.metadata as any)?.number ?? `#${arena.id.substring(0, 4)}`,
-        name: (arena.metadata as any)?.name ?? "Unnamed Arena",
-        playersJoined: arena.pools.length,
-        maxPlayers: (arena.metadata as any)?.maxPlayers ?? 100,
-        roundSpeed: (arena.metadata as any)?.roundSpeed ?? "1 MIN",
-        stake: (arena.metadata as any)?.entryFee ? `${(arena.metadata as any).entryFee} USDC` : "Unknown",
-        poolYield: "+8.0% APY",
-        status: (arena.metadata as any)?.status ?? "ACTIVE",
-        badge: (arena.metadata as any)?.badge,
-        isFeatured: (arena.metadata as any)?.isFeatured ?? false,
-        createdAt: arena.createdAt.toISOString(),
-      })),
+      items: items.map((arena) => {
+        const metadata = this.metadataOf(arena.metadata);
+        return {
+          id: arena.id,
+          network: arena.network,
+          number: typeof metadata.number === "string" ? metadata.number : `#${arena.id.substring(0, 4)}`,
+          name: typeof metadata.name === "string" ? metadata.name : "Unnamed Arena",
+          playersJoined: arena.pools.length,
+          maxPlayers: typeof metadata.maxPlayers === "number" ? metadata.maxPlayers : 100,
+          roundSpeed: typeof metadata.roundSpeed === "string" ? metadata.roundSpeed : "1 MIN",
+          stake: typeof metadata.entryFee === "number" ? `${metadata.entryFee} USDC` : "Unknown",
+          poolYield: "+8.0% APY",
+          status: typeof metadata.status === "string" ? metadata.status : "ACTIVE",
+          badge: typeof metadata.badge === "string" ? metadata.badge : undefined,
+          isFeatured: typeof metadata.isFeatured === "boolean" ? metadata.isFeatured : false,
+          createdAt: arena.createdAt.toISOString(),
+        };
+      }),
       cursor: nextCursor,
       hasMore,
     };

@@ -153,7 +153,7 @@ export class AliasService {
       throw apiError(404, "USER_NOT_FOUND", "User not found");
     }
 
-    const history: AliasHistoryEntry[] = (user as any).aliasHistory ?? [];
+    const history: AliasHistoryEntry[] = user.aliasHistory ?? [];
 
     // Mark the current active alias as retired
     const updatedHistory = history.map((entry) =>
@@ -185,7 +185,7 @@ export class AliasService {
     const user = await UserModel.findById(userId).lean();
     if (!user) throw apiError(404, "USER_NOT_FOUND", "User not found");
 
-    const history: AliasHistoryEntry[] = ((user as any).aliasHistory ?? []).slice().reverse();
+    const history: AliasHistoryEntry[] = (user.aliasHistory ?? []).slice().reverse();
     return history;
   }
 
@@ -201,7 +201,7 @@ export class AliasService {
 
     if (!user) return null;
 
-    const entry = ((user as any).aliasHistory as AliasHistoryEntry[])
+    const entry = (user.aliasHistory ?? [])
       .find(
         (h) =>
           h.alias.toLowerCase() === alias.toLowerCase() && h.retiredAt === null,
@@ -210,7 +210,7 @@ export class AliasService {
     return {
       alias: entry?.alias ?? alias,
       userId: user._id.toString(),
-      createdAt: entry?.setAt ?? (user as any).joinedAt?.toISOString() ?? new Date().toISOString(),
+      createdAt: entry?.setAt ?? user.joinedAt?.toISOString() ?? new Date().toISOString(),
     };
   }
 }

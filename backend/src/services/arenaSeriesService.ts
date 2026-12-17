@@ -192,7 +192,7 @@ export class ArenaSeriesService {
    * 2. Active pool count within system bounds.
    */
   async assertHostEligibility(creatorAddress: string): Promise<void> {
-    const whitelist = await (this.prisma as any).hostWhitelistApplication.findFirst({
+    const whitelist = await this.prisma.hostWhitelistApplication.findFirst({
       where: {
         applicantAddress: creatorAddress,
         status: "approved",
@@ -230,7 +230,7 @@ export class ArenaSeriesService {
     await this.assertHostEligibility(creatorAddress);
 
     // Validate template
-    const template = await (this.prisma as any).creatorTemplate.findFirst({
+    const template = await this.prisma.creatorTemplate.findFirst({
       where: {
         id: input.templateId,
         ownerAddress: creatorAddress,
@@ -248,7 +248,7 @@ export class ArenaSeriesService {
     const timezone = input.timezone || "UTC";
     const nextScheduledAt = calculateNextRun(input.cadence, timezone, new Date());
 
-    const series = await (this.prisma as any).arenaSeries.create({
+    const series = await this.prisma.arenaSeries.create({
       data: {
         creatorAddress,
         templateId: input.templateId,
@@ -271,7 +271,7 @@ export class ArenaSeriesService {
   }
 
   async listSeries(creatorAddress: string, status?: string) {
-    return (this.prisma as any).arenaSeries.findMany({
+    return this.prisma.arenaSeries.findMany({
       where: {
         creatorAddress,
         ...(status ? { status } : {}),
@@ -287,7 +287,7 @@ export class ArenaSeriesService {
   }
 
   async getSeriesById(seriesId: string, creatorAddress?: string) {
-    const series = await (this.prisma as any).arenaSeries.findUnique({
+    const series = await this.prisma.arenaSeries.findUnique({
       where: { id: seriesId },
       include: {
         instances: {
@@ -313,7 +313,7 @@ export class ArenaSeriesService {
       throw apiError(400, "INVALID_STATE", `Cannot pause series with status ${series.status}`);
     }
 
-    return (this.prisma as any).arenaSeries.update({
+    return this.prisma.arenaSeries.update({
       where: { id: seriesId },
       data: { status: "paused" },
     });
@@ -326,7 +326,7 @@ export class ArenaSeriesService {
     }
 
     const nextScheduledAt = calculateNextRun(series.cadence, series.timezone, new Date());
-    return (this.prisma as any).arenaSeries.update({
+    return this.prisma.arenaSeries.update({
       where: { id: seriesId },
       data: {
         status: "active",
@@ -342,7 +342,7 @@ export class ArenaSeriesService {
     }
 
     // Record skipped instance
-    await (this.prisma as any).arenaSeriesInstance.create({
+    await this.prisma.arenaSeriesInstance.create({
       data: {
         seriesId,
         scheduledFor: series.nextScheduledAt,
@@ -357,7 +357,7 @@ export class ArenaSeriesService {
       new Date(series.nextScheduledAt.getTime() + 1000),
     );
 
-    return (this.prisma as any).arenaSeries.update({
+    return this.prisma.arenaSeries.update({
       where: { id: seriesId },
       data: { nextScheduledAt },
     });
@@ -372,7 +372,7 @@ export class ArenaSeriesService {
   ) {
     await this.getSeriesById(seriesId, creatorAddress);
 
-    const instance = await (this.prisma as any).arenaSeriesInstance.findFirst({
+    const instance = await this.prisma.arenaSeriesInstance.findFirst({
       where: { id: instanceId, seriesId },
     });
 
@@ -380,7 +380,7 @@ export class ArenaSeriesService {
       throw apiError(404, "INSTANCE_NOT_FOUND", "Series instance not found");
     }
 
-    return (this.prisma as any).arenaSeriesInstance.update({
+    return this.prisma.arenaSeriesInstance.update({
       where: { id: instanceId },
       data: {
         status: "created",
@@ -395,7 +395,7 @@ export class ArenaSeriesService {
    * Produces pending creations ready for one-click signing.
    */
   async processDueSeriesInstances(now = new Date()) {
-    const dueSeries = await (this.prisma as any).arenaSeries.findMany({
+    const dueSeries = await this.prisma.arenaSeries.findMany({
       where: {
         status: "active",
         nextScheduledAt: { lte: now },
@@ -407,12 +407,12 @@ export class ArenaSeriesService {
     for (const series of dueSeries) {
       try {
         // Edge case: check template is still active
-        const template = await (this.prisma as any).creatorTemplate.findFirst({
+        const template = await this.prisma.creatorTemplate.findFirst({
           where: { id: series.templateId },
         });
 
         if (!template || template.status !== "active") {
-          await (this.prisma as any).arenaSeriesInstance.create({
+          await this.prisma.arenaSeriesInstance.create({
             data: {
               seriesId: series.id,
               scheduledFor: series.nextScheduledAt,
@@ -432,7 +432,7 @@ export class ArenaSeriesService {
         });
 
         if (activeArenas >= 10) {
-          await (this.prisma as any).arenaSeriesInstance.create({
+          await this.prisma.arenaSeriesInstance.create({
             data: {
               seriesId: series.id,
               scheduledFor: series.nextScheduledAt,
@@ -445,7 +445,7 @@ export class ArenaSeriesService {
 
         // Build one-click sign request payload
         const payload = template.payload as Record<string, unknown>;
-        const instance = await (this.prisma as any).arenaSeriesInstance.create({
+        const instance = await this.prisma.arenaSeriesInstance.create({
           data: {
             seriesId: series.id,
             scheduledFor: series.nextScheduledAt,
@@ -473,7 +473,7 @@ export class ArenaSeriesService {
           ? null
           : calculateNextRun(series.cadence, series.timezone, new Date(series.nextScheduledAt.getTime() + 1000));
 
-        await (this.prisma as any).arenaSeries.update({
+        await this.prisma.arenaSeries.update({
           where: { id: series.id },
           data: {
             instancesCreated: newCount,

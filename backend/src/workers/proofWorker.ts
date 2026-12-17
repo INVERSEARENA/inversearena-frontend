@@ -13,6 +13,7 @@ import { AsyncProofEvidenceService } from '../services/asyncProofEvidenceService
 import { ProofStorageService } from '../services/proofStorageService';
 import { PROOF_QUEUE } from '../queues/proofQueue';
 import { workerJobsPending } from '../utils/metrics';
+import { env } from '../config/env';
 
 export interface ProofWorkerConfig {
   concurrency?: number;
@@ -25,7 +26,7 @@ export function startProofWorker(
 ): Worker<ProofGenerationJob> {
   const {
     concurrency = 2, // Low concurrency for CPU-intensive hashing
-    redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379',
+    redisUrl = env.REDIS_URL ?? 'redis://localhost:6379',
   } = config;
 
   const storage = new ProofStorageService();

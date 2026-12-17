@@ -2,6 +2,10 @@
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 
 mod events;
+mod config;
+mod governance;
+mod pools;
+mod registry;
 mod snapshot_tests;
 mod storage;
 pub mod types;
@@ -902,8 +906,7 @@ impl FactoryContract {
     /// Separated out so the collection logic can be exercised directly in unit
     /// tests without standing up a full arena deployment.
     fn collect_creator_stake(env: &Env, host: &Address, stake_token: &Address, amount: i128) {
-        let token_client = token::TokenClient::new(env, stake_token);
-        token_client.transfer(host, &env.current_contract_address(), &amount);
+        pools::collect_creator_stake(env, host, stake_token, amount);
     }
 
     /// Scale the admin-configured `min_stake` (denominated in
@@ -917,33 +920,7 @@ impl FactoryContract {
         stake_token: &Address,
         min_stake: i128,
     ) -> Result<i128, FactoryError> {
-        let token_decimals = token::TokenClient::new(env, stake_token).decimals();
-        if token_decimals == MIN_STAKE_REFERENCE_DECIMALS {
-            return Ok(min_stake);
-        }
-        if token_decimals > MIN_STAKE_REFERENCE_DECIMALS {
-            let scale = 10i128
-                .checked_pow(token_decimals - MIN_STAKE_REFERENCE_DECIMALS)
-                .ok_or(FactoryError::ArithmeticOverflow)?;
-            min_stake
-                .checked_mul(scale)
-                .ok_or(FactoryError::ArithmeticOverflow)
-        } else {
-            let scale = 10i128
-                .checked_pow(MIN_STAKE_REFERENCE_DECIMALS - token_decimals)
-                .ok_or(FactoryError::ArithmeticOverflow)?;
-            // Round up: a token with fewer decimals than the reference must
-            // never let a floor computation round down to a weaker minimum
-            // than intended.
-            let (quotient, remainder) = (min_stake / scale, min_stake % scale);
-            if remainder == 0 {
-                Ok(quotient)
-            } else {
-                quotient
-                    .checked_add(1)
-                    .ok_or(FactoryError::ArithmeticOverflow)
-            }
-        }
+        pools::normalize_min_stake(env, stake_token, min_stake)
     }
 
     /// Update the status of a deployed arena pool.
@@ -1094,19 +1071,12 @@ impl FactoryContract {
     /// An entry that predates the lifecycle — an unknown legacy entry — reads
     /// as `Active` with ledger `0` and reason `legacy`.
     fn lifecycle_of(env: &Env, kind: &RegistryKind, address: &Address) -> RegistryEntry {
-        FactoryStorage::load_lifecycle(env, kind, address).unwrap_or(RegistryEntry {
-            state: RegistryState::Active,
-            effective_ledger: 0,
-            reason: Symbol::new(env, "legacy"),
-        })
+        registry::lifecycle_of(env, kind, address)
     }
 
     /// Reject an entry that is not `Active` (#1688).
     fn require_active(env: &Env, kind: &RegistryKind, address: &Address) -> Result<(), FactoryError> {
-        if Self::lifecycle_of(env, kind, address).state != RegistryState::Active {
-            return Err(FactoryError::DeprecatedIntegration);
-        }
-        Ok(())
+        registry::require_active(env, kind, address)
     }
 
     /// Reject a transition to `Disabled` while liabilities remain (#1688).
@@ -1115,13 +1085,7 @@ impl FactoryContract {
         kind: &RegistryKind,
         address: &Address,
     ) -> Result<(), FactoryError> {
-        if FactoryStorage::live_use(env, kind, address) > 0 {
-            return Err(FactoryError::OutstandingLiabilities);
-        }
-        if Self::has_untracked_live_pools(env) {
-            return Err(FactoryError::OutstandingLiabilities);
-        }
-        Ok(())
+        registry::require_no_liabilities(env, kind, address)
     }
 
     /// Whether a live pool predates the registry's integration tracking
@@ -1165,9 +1129,7 @@ impl FactoryContract {
     }
 
     fn require_admin(env: &Env) -> Result<Address, FactoryError> {
-        let admin = FactoryStorage::load_admin(env)?;
-        admin.require_auth();
-        Ok(admin)
+        governance::require_admin(env)
     }
 
     pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), FactoryError> {

@@ -34,12 +34,15 @@ export class NotificationScheduler {
     dedupeKey: string;
     channel: NotificationChannel<TSubscription, TMessage>;
     store: NotificationDeliveryStore<TSubscription>;
-    message: TMessage;
+    message: TMessage | ((userId: string) => TMessage | Promise<TMessage>);
   }): Promise<DispatchResult> {
     const total: DispatchResult = { sent: 0, failed: 0, retryable: 0, expired: 0, skipped: 0 };
     for (const userId of new Set(input.userIds)) {
       try {
-        const result = await this.dispatcher.dispatch({ ...input, userId });
+        const message = typeof input.message === "function"
+          ? await (input.message as (userId: string) => TMessage | Promise<TMessage>)(userId)
+          : input.message;
+        const result = await this.dispatcher.dispatch({ ...input, userId, message });
         total.sent += result.sent;
         total.failed += result.failed;
         total.retryable += result.retryable;
