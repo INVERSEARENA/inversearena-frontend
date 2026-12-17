@@ -63,6 +63,16 @@ const eslintConfig = defineConfig([
               importNames: ["motion"],
               message: "Import m (inside LazyMotion) instead of motion so the full feature set is not bundled (#1774).",
             },
+            {
+              name: "@/test/mockNetworkStats",
+              message: "mockNetworkStats is a test double (#1904). Use useNetworkStats from '@/shared/lib/hooks/useNetworkStats'.",
+            },
+          ],
+          patterns: [
+            {
+              group: ["**/mockNetworkStats", "**/mockNetworkStats.*"],
+              message: "Network stat mocks are test-only (#1904). Use the live useNetworkStats hook.",
+            },
           ],
         },
       ],

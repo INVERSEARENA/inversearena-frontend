@@ -221,6 +221,17 @@ impl ArenaEvents {
         );
     }
 
+    /// Emitted when the settlement pool accepts a top-up (#1901). `caller`
+    /// is the shortfall reserve (or an operator) and `cumulative` is the
+    /// arena's total accepted top-ups after this one, so the event stream
+    /// alone is enough to audit how much of a prize came from the reserve.
+    pub fn settlement_topped_up(env: &Env, caller: &Address, amount: i128, cumulative: i128) {
+        env.events().publish(
+            (ns(env), symbol_short!("topup"), caller.clone()),
+            (EVENT_SCHEMA_VERSION, amount, cumulative),
+        );
+    }
+
     pub fn admin_changed(env: &Env, old_admin: &Address, new_admin: &Address) {
         env.events().publish(
             (ns(env), symbol_short!("admin")),

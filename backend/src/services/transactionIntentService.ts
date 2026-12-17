@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { getIntentConfig, type IntentConfig } from "../config/intentConfig";
+import { playerLimitsService } from "./playerLimitsService";
 import type { TransactionIntentRepository } from "../repositories/transactionIntentRepository";
 import {
   intentCreatedTotal,
@@ -32,6 +33,14 @@ const CreateIntentRequestSchema = z.object({
   idempotencyKey: z.string().trim().regex(IDEMPOTENCY_REGEX, "Invalid idempotency key format"),
   kind: z.enum(INTENT_KINDS),
   unsignedXdr: z.string().trim().min(20, "unsignedXdr is too short").max(200_000, "unsignedXdr is too large"),
+  // #1902: join intents carry the context needed for the authoritative
+  // responsible-play gate. Absent context leaves legacy callers unchanged.
+  limitContext: z.object({
+    userId: z.string().min(1),
+    arenaId: z.string().min(1),
+    asset: z.string().min(1).max(32),
+    amountAtomic: z.string().regex(/^\d+$/),
+  }).optional(),
 });
 
 const SignedXdrSchema = z.string().trim().min(20, "signedXdr is too short").max(200_000, "signedXdr is too large");
@@ -99,6 +108,18 @@ export class TransactionIntentService {
     const request = CreateIntentRequestSchema.parse(input) as CreateIntentRequest;
     if (!PUBLIC_KEY_REGEX.test(ownerWallet)) {
       throw new Error("Invalid owner wallet address");
+    }
+
+    // #1902: enforce personal spend/self-exclusion limits before any join
+    // intent is persisted. PlayerLimitError carries code LIMIT_EXCEEDED.
+    if (request.kind === "join_arena" && request.limitContext) {
+      const { userId, arenaId, asset, amountAtomic } = request.limitContext;
+      await playerLimitsService.assertJoinAllowed({
+        userId,
+        arenaId,
+        asset,
+        amountAtomic: BigInt(amountAtomic),
+      });
     }
 
     const existing = await this.intents.findByIdempotencyKey(request.idempotencyKey);

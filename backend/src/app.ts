@@ -56,6 +56,8 @@ import type { AuthService } from "./services/authService";
 import type { RoundService } from "./services/roundService";
 import type { RoundProofBundleService } from "./services/roundProofBundleService";
 import { LandingStatsService } from "./services/landingStatsService";
+import { NetworkStatsService } from "./services/networkStatsService";
+import { getCurrentLedgerSequence } from "./services/ledgerClock";
 import { RevalidationService } from "./services/revalidationService";
 import { WebhookService } from "./services/webhooks/webhookService";
 import { prisma } from "./db/prisma";
@@ -251,6 +253,10 @@ export function createApp(deps: AppDependencies): express.Application {
 
   const landingStatsService =
     deps.landingStatsService ?? new LandingStatsService(prisma);
+  // #1904: network-wide panels consume verified aggregates with a ledger stamp.
+  const networkStatsService = new NetworkStatsService(prisma, {
+    readLedger: () => getCurrentLedgerSequence(),
+  });
   const revalidationService =
     deps.revalidationService ??
     new RevalidationService({
@@ -283,6 +289,7 @@ export function createApp(deps: AppDependencies): express.Application {
       undefined,
       undefined,
       deps.paymentService,
+      networkStatsService,
     ),
   );
   app.use("/api/admin", createWalletRoleRouter());

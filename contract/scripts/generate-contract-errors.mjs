@@ -37,6 +37,7 @@ const CONTRACTS = [
   ["fee_router", "inverse_fee_router.wasm"],
   ["oracle", "oracle.wasm"],
   ["payout", "payout.wasm"],
+  ["reserve", "reserve.wasm"],
   ["rwa_adapter", "rwa_adapter.wasm"],
   ["staking", "staking.wasm"],
 ];

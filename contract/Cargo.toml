@@ -8,6 +8,7 @@ members = [
     "fee-router",
     "oracle",
     "payout",
+    "reserve",
     "rwa-adapter",
     "idle-strategy",
     "staking",

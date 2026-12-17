@@ -72,6 +72,9 @@ export interface DataExportArchive {
     transactions: unknown[];
     transactionIntents: unknown[];
     auditLogs: unknown[];
+    /** #1902: responsible-play settings and their spend ledger. */
+    playerLimits: unknown[];
+    playerSpendEntries: unknown[];
     sessions: { note: string };
     nonces: { note: string };
   };
@@ -94,6 +97,7 @@ export const RETENTION_MATRIX = {
     "refresh tokens",
     "sessions (Redis)",
     "transaction intents (transient)",
+    "responsible-play limits and spend ledger (#1902)",
   ],
   retainedPseudonymized: [
     "transactions (financial reconciliation — tx_hash, amount, type retained; user_id replaced with irreversible token)",
@@ -168,6 +172,14 @@ export class DataExportService {
       .findMany({ where: { userId }, orderBy: { createdAt: "desc" } })
       .catch(() => []);
 
+    // #1902: player-configured limits, audit history and spending ledger.
+    const playerLimits = await this.prisma.playerLimits
+      .findMany({ where: { userId } })
+      .catch(() => []);
+    const playerSpendEntries = await this.prisma.playerSpendEntry
+      .findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 1000 })
+      .catch(() => []);
+
     const eliminationLogs = await this.prisma.eliminationLog
       .findMany({ where: { userId }, orderBy: { eliminatedAt: "desc" }, take: 200 })
       .catch(() => []);
@@ -238,6 +250,21 @@ export class DataExportService {
           resourceType: a.resourceType,
           status: a.status,
           createdAt: a.createdAt?.toISOString?.() ?? null,
+        })),
+        playerLimits: playerLimits.map((limit) => ({
+          dailyLimitAtomic: limit.dailyLimitAtomic,
+          weeklyLimitAtomic: limit.weeklyLimitAtomic,
+          monthlyLimitAtomic: limit.monthlyLimitAtomic,
+          maxConcurrentArenas: limit.maxConcurrentArenas,
+          selfExclusionUntil: limit.selfExclusionUntil?.toISOString() ?? null,
+          sessionReminderMinutes: limit.sessionReminderMinutes,
+          pendingIncreases: limit.pendingIncreases,
+        })),
+        playerSpendEntries: playerSpendEntries.map((entry) => ({
+          arenaId: entry.arenaId,
+          asset: entry.asset,
+          amountAtomic: entry.amountAtomic.toString(),
+          createdAt: entry.createdAt.toISOString(),
         })),
         sessions: {
           note: "Active sessions are stored in Redis (auth:jti:*). Use the erasure endpoint to revoke them.",

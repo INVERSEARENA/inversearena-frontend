@@ -1,9 +1,13 @@
 import { Router } from "express";
 import { asyncHandler } from "../middleware/validate";
 import type { UsersController } from "../controllers/users.controller";
-import type { RequestHandler } from "express";
+import type { Request, RequestHandler } from "express";
 import { prisma } from "../db/prisma";
 import { ActiveStakeLimitsService, MAX_ACTIVE_STAKE_USDC } from "../services/activeStakeLimitsService";
+import {
+  PlayerLimitError,
+  playerLimitsService,
+} from "../services/playerLimitsService";
 import { AliasService } from "../services/aliasService";
 import { createWatchlistRouter } from "./watchlist";
 import { createClaimInboxRouter } from "./claimInbox";
@@ -30,6 +34,20 @@ import {
 const PrivacyUpdateSchema = z.object({
   hideHistory: z.boolean().optional(),
   hideFromSearch: z.boolean().optional(),
+});
+
+const AtomicAmountMapSchema = z.record(
+  z.string().trim().min(1).max(32),
+  z.string().regex(/^\d+$/, "Amounts must be non-negative atomic integers"),
+);
+
+const PlayerLimitsUpdateSchema = z.object({
+  dailySpendAtomic: AtomicAmountMapSchema.optional(),
+  weeklySpendAtomic: AtomicAmountMapSchema.optional(),
+  monthlySpendAtomic: AtomicAmountMapSchema.optional(),
+  maxConcurrentArenas: z.number().int().min(1).max(1000).nullable().optional(),
+  selfExclusionUntil: z.string().datetime().nullable().optional(),
+  sessionReminderMinutes: z.number().int().min(1).max(1440).nullable().optional(),
 });
 
 const AliasUpdateSchema = z.object({
@@ -106,6 +124,90 @@ export function createUsersRouter(
         remainingCapacity: Math.max(0, MAX_ACTIVE_STAKE_USDC - current),
         limitExceeded: current >= MAX_ACTIVE_STAKE_USDC,
       });
+    }),
+  );
+
+  // ── Issue #1902 — Responsible-play limits ───────────────────────────────────
+  const requireUserId = (req: Request): string => {
+    const userId = req.user?.id;
+    if (!userId) throw apiError(401, "UNAUTHORIZED", "Unauthorized");
+    return userId;
+  };
+  /** GET /api/users/me/limits — current limits, staged increases and budgets. */
+  router.get(
+    "/me/limits",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const userId = requireUserId(req);
+      const limits = await playerLimitsService.applyPendingIncreases(userId);
+      const assets = new Set([
+        ...Object.keys(limits.dailyLimitAtomic),
+        ...Object.keys(limits.weeklyLimitAtomic),
+        ...Object.keys(limits.monthlyLimitAtomic),
+      ]);
+      const budgets: Record<string, unknown> = {};
+      for (const asset of assets) {
+        budgets[asset] = await playerLimitsService.getRemainingBudget(userId, asset);
+      }
+      res.json({ ...limits, budgets });
+    }),
+  );
+
+  /** PUT /api/users/me/limits — decreases now, increases after cooling-off. */
+  router.put(
+    "/me/limits",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const userId = requireUserId(req);
+      const input = PlayerLimitsUpdateSchema.parse(req.body);
+      res.json(await playerLimitsService.updateLimits(userId, input));
+    }),
+  );
+
+  /** POST /api/users/me/limits/apply-pending — commit matured increases. */
+  router.post(
+    "/me/limits/apply-pending",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      res.json(await playerLimitsService.applyPendingIncreases(requireUserId(req)));
+    }),
+  );
+
+  /** GET /api/users/me/limits/budget?asset=USDC — remaining spend budget. */
+  router.get(
+    "/me/limits/budget",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const userId = requireUserId(req);
+      const asset = z.string().trim().min(1).max(32).parse(req.query.asset);
+      res.json({ asset, remaining: await playerLimitsService.getRemainingBudget(userId, asset) });
+    }),
+  );
+
+  /** POST /api/users/me/limits/check — typed preflight for join flows. */
+  router.post(
+    "/me/limits/check",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const userId = requireUserId(req);
+      const body = z.object({
+        arenaId: z.string().min(1),
+        asset: z.string().min(1).max(32),
+        amountAtomic: z.string().regex(/^\d+$/),
+      }).parse(req.body);
+      try {
+        const result = await playerLimitsService.assertJoinAllowed({
+          userId,
+          ...body,
+          amountAtomic: BigInt(body.amountAtomic),
+        });
+        res.json({ allowed: true, remaining: result.remaining });
+      } catch (error) {
+        if (error instanceof PlayerLimitError) {
+          throw apiError(error.status, error.code, error.message, error.details);
+        }
+        throw error;
+      }
     }),
   );
 

@@ -29,6 +29,8 @@ export function buildProgram(makeContext: (options: GlobalOptions) => Context = 
     .option("--vault <id>", "RWA vault adapter contract id (overrides the manifest)")
     .option("--staking <id>", "staking contract id (overrides the manifest)")
     .option("--payout <id>", "payout contract id (overrides the manifest)")
+    .option("--reserve <id>", "shortfall-reserve contract id (overrides the manifest)")
+    .option("--fee-router <id>", "fee-router contract id (overrides the manifest)")
     .showHelpAfterError();
 
   let context: Context | undefined;

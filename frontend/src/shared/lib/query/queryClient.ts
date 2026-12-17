@@ -64,6 +64,8 @@ export const queryKeys = {
     achievements: (address?: string) =>
       ["profile", "achievements", address ?? "anonymous"] as const,
     referrals: () => ["profile", "referrals"] as const,
+    limits: () => ["profile", "limits"] as const,
+    jackpotAwards: () => ["profile", "jackpotAwards"] as const,
   },
   arena: {
     root: ["arena"] as const,
@@ -94,6 +96,10 @@ export const queryKeys = {
   staking: {
     root: ["staking"] as const,
     position: (wallet?: string | null) => ["staking", "position", wallet ?? "anonymous"] as const,
+  },
+  stats: {
+    root: ["stats"] as const,
+    network: (network?: string) => ["stats", "network", network ?? "all"] as const,
   },
 } as const;
 

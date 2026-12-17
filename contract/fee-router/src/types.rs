@@ -17,10 +17,45 @@ pub const MIN_FLUSH_AMOUNT: i128 = 1_000_000; // 0.1 token at 7 decimals
 /// governance change takes effect.
 pub const STAKING_SHARE_TIMELOCK_SECS: u64 = 7 * 24 * 60 * 60;
 
+/// Timelock for the reserve destination's fee share (#1901).  The reserve is
+/// a protocol-safety mechanism: routing more fees into it changes how quickly
+/// shortfalls can be covered, so the change is timelocked like the staking
+/// share rather than applied instantly by an admin key.
+pub const RESERVE_SHARE_TIMELOCK_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// Timelock for the on-chain jackpot destination's fee share (#1903).  Awards
+/// are computed against the funded balance, so a share change must be visible
+/// to players before it takes effect.
+pub const JACKPOT_SHARE_TIMELOCK_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// Split destinations whose fee share is governed by a timelocked bps value.
+/// Reserve covers arena settlement shortfalls (#1901); the jackpot contract
+/// funds pending jackpot awards (#1903).
+#[contracttype]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SplitDestination {
+    Reserve,
+    Jackpot,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingShareChange {
     /// The proposed new value of `staking_share_bps`.
+    pub new_bps: u32,
+    /// Ledger timestamp after which the change may be committed.
+    pub execute_after: u64,
+}
+
+/// Timelocked fee-share change for a split destination (#1901, #1903).
+/// One pending change per destination, stored under its own storage key so a
+/// reserve proposal never overwrites a jackpot proposal.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingDestinationShare {
+    /// Destination whose share is being changed.
+    pub destination: SplitDestination,
+    /// The proposed new share, in basis points.
     pub new_bps: u32,
     /// Ledger timestamp after which the change may be committed.
     pub execute_after: u64,
@@ -47,4 +82,13 @@ pub enum FeeRouterError {
     TimelockNotExpired = 9,
     /// `new_admin` has not been proposed yet.
     NoPendingAdmin = 10,
+    /// A committed split would route more than 100% of a flush to
+    /// staking + reserve + jackpot (#1901, #1903). Conservation guard.
+    InvalidSplitBps = 11,
+    /// A destination's share is non-zero but its contract address has not
+    /// been configured. The flush defers (balance preserved) rather than
+    /// silently re-routing that slice to the treasury.
+    DestinationNotSet = 12,
+    /// No timelocked destination-share change has been proposed.
+    NoPendingDestinationShare = 13,
 }

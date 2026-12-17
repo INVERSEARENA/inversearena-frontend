@@ -50,6 +50,7 @@ import type { AuthService } from "../services/authService";
 import type { RoundProofBundleService } from "../services/roundProofBundleService";
 import type { TransactionRepository } from "../repositories/transactionRepository";
 import type { LandingStatsService } from "../services/landingStatsService";
+import type { NetworkStatsService } from "../services/networkStatsService";
 import type { RevalidationService } from "../services/revalidationService";
 import type { PaymentService } from "../services/paymentService";
 import { getPaymentConfig } from "../config/paymentConfig";
@@ -74,13 +75,14 @@ export function createApiRouter(
   deadLetterService?: DeadLetterService,
   adminService?: AdminService,
   paymentService?: PaymentService,
+  networkStatsService?: NetworkStatsService,
 ): Router {
   const router = Router();
 
   router.use(createDocsRouter());
   router.use("/config", createConfigRouter());
   if (landingStatsService) {
-    router.use("/stats", createStatsRouter(landingStatsService));
+    router.use("/stats", createStatsRouter(landingStatsService, networkStatsService));
   }
   if (revalidationService) {
     router.use("/webhooks", createWebhooksRouter(revalidationService));
