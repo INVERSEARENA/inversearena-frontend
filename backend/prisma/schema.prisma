@@ -604,20 +604,6 @@ model Clan {
   @@map("clans")
 }
 
-model ClanMember {
-  id        String   @id @default(uuid())
-  clanId    String   @map("clan_id")
-  userId    String   @unique @map("user_id")
-  role      String   @default("member") // owner | admin | member
-  joinedAt  DateTime @default(now()) @map("joined_at")
-
-  clan Clan @relation(fields: [clanId], references: [id], onDelete: Cascade)
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([clanId])
-  @@map("clan_members")
-}
-
 // Host earnings ledger (#1898). Idempotent on (arenaId, kind, txHash, asset).
 model HostEarning {
   id        String   @id @default(uuid())
@@ -653,6 +639,7 @@ model PlayerRating {
   @@map("player_ratings")
 }
 
+// Clan membership records (#1725)
 model ClanMember {
   id        String   @id @default(uuid())
   clanId    String   @map("clan_id")
