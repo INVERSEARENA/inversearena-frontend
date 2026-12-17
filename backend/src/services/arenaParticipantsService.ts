@@ -10,7 +10,10 @@
 import type { PrismaClient } from "@prisma/client";
 import { apiError } from "../utils/apiError";
 import type { ArenaParticipant } from "../types/arena";
-import { readOnChainPlayers } from "./onChainReader";
+import { getArenaPoolConfig, readOnChainPlayers } from "./onChainReader";
+import { getEmailRuntime } from "./email/emailRuntime";
+import type { EmailNotifier } from "./email/emailNotifier";
+import { logger } from "../utils/logger";
 import { hasReadValue } from "../types/onChainRead";
 import { isAuthorizedAdminWallet } from "./walletRoleService";
 
@@ -32,7 +35,12 @@ export function normalizeRoundMetadata(metadata: unknown): NormalizedRoundMetada
 }
 
 export class ArenaParticipantsService {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly emailNotifier: () => Pick<EmailNotifier, "arenaStarting"> | null = () =>
+      getEmailRuntime(prisma)?.notifier ?? null,
+    private readonly readPoolConfig: typeof getArenaPoolConfig = getArenaPoolConfig,
+  ) {}
 
   /**
    * Returns current round participant manifest with pagination.
@@ -147,6 +155,8 @@ export class ArenaParticipantsService {
       skipDuplicates: true,
     });
 
+    await this.scheduleStartingEmails(id, contractAddress, onChainPlayers);
+
     const syncedCount = onChainPlayers.length;
 
     return {
@@ -155,5 +165,27 @@ export class ArenaParticipantsService {
       syncedPlayers: syncedCount,
       message: `Synced ${syncedCount} players from on-chain`,
     };
+  }
+
+  /**
+   * Schedule the "arena starting" email (#1896). This is where the backend
+   * learns who joined an arena that has not started. Never fails the sync.
+   */
+  private async scheduleStartingEmails(
+    arenaId: string,
+    contractAddress: string,
+    players: string[],
+  ): Promise<void> {
+    try {
+      const notifier = this.emailNotifier();
+      if (!notifier || players.length === 0) return;
+      const { startDeadline } = await this.readPoolConfig(contractAddress);
+      // 0: the host has not set a deadline.
+      if (startDeadline > 0) {
+        await notifier.arenaStarting(arenaId, new Date(startDeadline * 1000), players);
+      }
+    } catch (err) {
+      logger.warn({ arenaId, err }, "Arena-starting emails could not be scheduled");
+    }
   }
 }

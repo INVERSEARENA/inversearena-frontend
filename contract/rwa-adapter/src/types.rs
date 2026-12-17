@@ -90,6 +90,16 @@ pub enum RwaError {
     CapExceeded = 15,
     /// Strategy address is not registered on this adapter.
     UnknownStrategy = 16,
+    /// A strategy's `withdraw` succeeded but the adapter's balance grew by
+    /// less than it asked for (#1888).
+    StrategyShortPaid = 17,
+    /// A strategy reports more assets than it was given plus the yield cap
+    /// allows (#1888).
+    StrategyOverReported = 18,
+    /// A strategy's `deposit` did not take exactly the amount offered (#1888).
+    StrategyDepositMismatch = 19,
+    /// The stake token delivers less than the amount transferred (#1888).
+    FeeOnTransferToken = 20,
     /// The strategy reports a different vault or token than this adapter's, so
     /// it would reject deposits or distort share pricing (#1882).
     StrategyBindingMismatch = 17,

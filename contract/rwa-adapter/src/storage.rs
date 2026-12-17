@@ -24,6 +24,14 @@ enum DataKey {
     ShareSupply,
     /// A depositor's shares of strategy assets.
     Shares(Address),
+    /// What a strategy should hold, from the adapter's own balance deltas
+    /// plus the yield accepted at past syncs (#1888).
+    StrategyBook(Address),
+    /// When strategy yield was last accepted into the books (#1888).
+    StrategySyncedAt,
+    /// Tokens strategies paid beyond what was requested, held by the adapter
+    /// for the next withdrawal (#1888).
+    Surplus,
 }
 
 pub const CURRENT_STORAGE_VERSION: u32 = 1;
@@ -191,6 +199,47 @@ impl RwaStorage {
         let key = DataKey::Strategies;
         env.storage().persistent().set(&key, strategies);
         Self::extend_ttl(env, &key);
+    }
+
+    /// `None` for a strategy registered before books were kept.
+    pub fn strategy_book(env: &Env, strategy: &Address) -> Option<i128> {
+        let key = DataKey::StrategyBook(strategy.clone());
+        Self::extend_ttl(env, &key);
+        env.storage().persistent().get(&key)
+    }
+
+    pub fn set_strategy_book(env: &Env, strategy: &Address, book: i128) {
+        let key = DataKey::StrategyBook(strategy.clone());
+        env.storage().persistent().set(&key, &book);
+        Self::extend_ttl(env, &key);
+    }
+
+    pub fn remove_strategy_book(env: &Env, strategy: &Address) {
+        env.storage()
+            .persistent()
+            .remove(&DataKey::StrategyBook(strategy.clone()));
+    }
+
+    pub fn strategy_synced_at(env: &Env) -> Option<u64> {
+        Self::extend_instance_ttl(env);
+        env.storage().instance().get(&DataKey::StrategySyncedAt)
+    }
+
+    pub fn set_strategy_synced_at(env: &Env, timestamp: u64) {
+        Self::extend_instance_ttl(env);
+        env.storage()
+            .instance()
+            .set(&DataKey::StrategySyncedAt, &timestamp);
+    }
+
+    pub fn surplus(env: &Env) -> i128 {
+        Self::extend_instance_ttl(env);
+        env.storage().instance().get(&DataKey::Surplus).unwrap_or(0)
+    }
+
+    pub fn set_surplus(env: &Env, surplus: i128) {
+        Self::extend_instance_ttl(env);
+        env.storage().instance().set(&DataKey::Surplus, &surplus);
     }
 
     pub fn strategy_count(env: &Env) -> u32 {

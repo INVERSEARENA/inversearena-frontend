@@ -4,11 +4,16 @@
  * Manages user notification preferences and delivery ledger.
  */
 
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
 import { prisma } from "../db/prisma";
-import { NotificationPreferencesService } from "../services/notificationPreferencesService";
+import {
+  EMAIL_CATEGORIES,
+  EMAIL_LOCALES,
+  NotificationPreferencesService,
+} from "../services/notificationPreferencesService";
+import { ensurePostgresUserId } from "../services/postgresUser";
 import { apiError } from "../utils/apiError";
 import { STRING_LIMITS, boundedString } from "../validation/payloadLimits";
 
@@ -19,13 +24,22 @@ const UpdatePreferencesSchema = z.object({
   roundNotifications: z.boolean().optional(),
   payoutNotifications: z.boolean().optional(),
   eliminationNotifications: z.boolean().optional(),
+  digestNotifications: z.boolean().optional(),
+  /** A new address is unverified until POST /me/email sends it a link. */
   email: z.string().max(STRING_LIMITS.email).email().optional(),
+  emailLocale: z.enum(EMAIL_LOCALES).optional(),
+  emailOptOuts: z.array(z.enum(EMAIL_CATEGORIES)).max(EMAIL_CATEGORIES.length).optional(),
   pushToken: boundedString(STRING_LIMITS.pushToken).optional(),
 });
 
 export function createNotificationPreferencesRouter(authMiddleware: any): Router {
   const router = Router();
   const prefsService = new NotificationPreferencesService(prisma);
+
+  const currentUserId = (req: Request): Promise<string> => {
+    if (!req.user) throw apiError(401, "UNAUTHORIZED", "Unauthorized");
+    return ensurePostgresUserId(prisma, req.user.walletAddress);
+  };
 
   /**
    * GET /api/users/me/notifications
@@ -35,10 +49,7 @@ export function createNotificationPreferencesRouter(authMiddleware: any): Router
     "/me/notifications",
     authMiddleware,
     asyncHandler(async (req, res) => {
-      const userId = req.user?.id;
-      if (!userId) {
-        throw apiError(401, "UNAUTHORIZED", "Unauthorized");
-      }
+      const userId = await currentUserId(req);
 
       const preferences = await prefsService.getPreferences(userId);
       res.json(preferences);
@@ -53,10 +64,7 @@ export function createNotificationPreferencesRouter(authMiddleware: any): Router
     "/me/notifications",
     authMiddleware,
     asyncHandler(async (req, res) => {
-      const userId = req.user?.id;
-      if (!userId) {
-        throw apiError(401, "UNAUTHORIZED", "Unauthorized");
-      }
+      const userId = await currentUserId(req);
 
       const updates = UpdatePreferencesSchema.parse(req.body);
       const preferences = await prefsService.updatePreferences(userId, updates);
@@ -72,10 +80,7 @@ export function createNotificationPreferencesRouter(authMiddleware: any): Router
     "/me/notifications/history",
     authMiddleware,
     asyncHandler(async (req, res) => {
-      const userId = req.user?.id;
-      if (!userId) {
-        throw apiError(401, "UNAUTHORIZED", "Unauthorized");
-      }
+      const userId = await currentUserId(req);
 
       const limit = Math.min(Number(req.query.limit) || 50, 100);
       const offset = Math.max(Number(req.query.offset) || 0, 0);
@@ -94,10 +99,7 @@ export function createNotificationPreferencesRouter(authMiddleware: any): Router
     "/me/notifications/inbox",
     authMiddleware,
     asyncHandler(async (req, res) => {
-      const userId = req.user?.id;
-      if (!userId) {
-        throw apiError(401, "UNAUTHORIZED", "Unauthorized");
-      }
+      const userId = await currentUserId(req);
 
       const limit = Math.min(Number(req.query.limit) || 20, 100);
       const offset = Math.max(Number(req.query.offset) || 0, 0);
@@ -121,10 +123,7 @@ export function createNotificationPreferencesRouter(authMiddleware: any): Router
     "/me/notifications/inbox/:notificationId/acknowledge",
     authMiddleware,
     asyncHandler(async (req, res) => {
-      const userId = req.user?.id;
-      if (!userId) {
-        throw apiError(401, "UNAUTHORIZED", "Unauthorized");
-      }
+      const userId = await currentUserId(req);
 
       const notificationId = req.params.notificationId;
       if (!notificationId) {

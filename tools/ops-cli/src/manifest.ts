@@ -107,19 +107,20 @@ export function loadManifest(path: string): Deployment {
  * The override is validated too, so a typo fails here and not at the RPC.
  */
 export function contractIdFor(deployment: Deployment, kind: ContractKind, override?: string): string {
+  const flag = `--${kind.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;
   if (override !== undefined) {
-    if (!CONTRACT_ID.test(override)) throw new ManifestError(`--${kind} must be a contract id (C...)`);
+    if (!CONTRACT_ID.test(override)) throw new ManifestError(`${flag} must be a contract id (C...)`);
     return override;
   }
   for (const key of CONTRACT_KINDS[kind]) {
     const id = deployment.contracts[key];
     if (id) return id;
     if (deployment.invalid.includes(key)) {
-      throw new ManifestError(`contracts.${key}.id in ${deployment.source} is not a valid contract id (C...). Fix it or pass --${kind} <C...>.`);
+      throw new ManifestError(`contracts.${key}.id in ${deployment.source} is not a valid contract id (C...). Fix it or pass ${flag} <C...>.`);
     }
   }
   throw new ManifestError(
-    `No ${kind} contract in ${deployment.source} (keys: ${CONTRACT_KINDS[kind].join(", ")}). Pass --${kind} <C...>.`,
+    `No ${kind} contract in ${deployment.source} (keys: ${CONTRACT_KINDS[kind].join(", ")}). Pass ${flag} <C...>.`,
   );
 }
 

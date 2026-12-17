@@ -181,6 +181,32 @@ export const xdrDecodePoolQueueDepth = createGauge(
   { domain: "poller" },
 );
 
+export const sseActiveStreams = createGauge(
+  {
+    name: "inversearena_sse_active_streams",
+    help: "SSE streams currently open on this replica",
+  },
+  { domain: "poller" },
+);
+
+export const sseStreamsRejectedTotal = createCounter(
+  {
+    name: "inversearena_sse_streams_rejected_total",
+    help: "SSE streams rejected by a connection cap, by limit (ip or arena) and mode (global: shared count in Redis; local: this replica's count while Redis is unavailable)",
+    labelNames: ["limit", "mode"],
+  },
+  { domain: "poller" },
+);
+
+export const sseLimiterRedisFailuresTotal = createCounter(
+  {
+    name: "inversearena_sse_limiter_redis_failures_total",
+    help: "Failed Redis calls for SSE connection leases, by operation; a failed acquire falls back to the local caps",
+    labelNames: ["operation"],
+  },
+  { domain: "poller" },
+);
+
 export async function refreshArenaMetrics(prisma: PrismaClient): Promise<void> {
   const activeRounds = await prisma.round.findMany({
     where: {

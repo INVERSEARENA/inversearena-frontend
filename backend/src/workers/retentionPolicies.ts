@@ -9,6 +9,8 @@ export interface RetentionPolicy {
   batchSize: number;
   legalHoldColumn?: string;
   where?: Record<string, unknown>;
+  /** For `pseudonymize`: the values that replace the personal data. The row is kept. */
+  scrub?: Record<string, unknown>;
   description: string;
 }
 
@@ -17,6 +19,7 @@ export const RETENTION_POLICIES: readonly RetentionPolicy[] = [
   { model: "elimination_logs", ageColumn: "createdAt", retentionDays: (c) => c.eliminationLogsArchiveAfterMonths * 30, strategy: "partition", batchSize: 0, description: "Partitioned audit history moved to the cold archive schema." },
   { model: "transactions", ageColumn: "createdAt", retentionDays: (c) => c.transactionsArchiveAfterMonths * 30, strategy: "partition", batchSize: 0, description: "Partitioned financial history moved to the cold archive schema." },
   { model: "notificationDelivery", ageColumn: "createdAt", retentionDays: 365, strategy: "delete", batchSize: 500, where: { status: { in: ["sent", "delivered", "failed"] } }, description: "Terminal notification delivery ledger entries; pending deliveries are retained." },
+  { model: "notificationPreference", ageColumn: "updatedAt", retentionDays: 30, strategy: "pseudonymize", batchSize: 500, where: { email: { not: null }, emailVerifiedAt: null }, scrub: { email: null, emailVerificationHash: null, emailVerificationExpires: null }, description: "Email addresses that were never verified are cleared; the other preferences are kept." },
   { model: "webhookDeliveryLog", ageColumn: "createdAt", retentionDays: 90, strategy: "delete", batchSize: 500, where: { status: { in: ["delivered", "failed"] } }, description: "Completed webhook delivery attempts; pending retries and active subscription state are retained." },
   { model: "messageReport", ageColumn: "createdAt", retentionDays: 365, strategy: "delete", batchSize: 200, where: { status: { in: ["reviewed", "dismissed"] } }, description: "Closed moderation reports after the review retention window; pending reports are treated as legal holds." },
   { model: "arenaMessage", ageColumn: "createdAt", retentionDays: 365, strategy: "delete", batchSize: 500, where: { status: { in: ["muted", "deleted"] } }, description: "Moderated chat history after one year; active messages remain available." },

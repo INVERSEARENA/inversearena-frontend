@@ -29,6 +29,7 @@ describe("WeeklyDigestService", () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       notificationDelivery: {
+        findFirst: jest.fn().mockResolvedValue(null),
         create: jest.fn().mockResolvedValue({ id: "del-1" }),
       },
     };
@@ -147,5 +148,49 @@ describe("WeeklyDigestService", () => {
         title: "Your Weekly Arena Digest",
       }),
     );
+  });
+
+  describe("email (#1896)", () => {
+    const digest: any = {
+      userId: "u-1",
+      period: { start: "2026-06-01T12:00:00.000Z", end: "2026-06-08T12:00:00.000Z" },
+      results: { gamesPlayed: 5, gamesWon: 2, winRate: 40, netYieldEarned: "15.50" },
+      unclaimedFunds: { count: 1 },
+    };
+    const deliver = async (prefs: object, enqueue = jest.fn().mockResolvedValue(1)) => {
+      mockPrefsService.getPreferences.mockResolvedValueOnce({
+        userId: "u-1",
+        digestNotifications: true,
+        ...prefs,
+      });
+      const withEmail = new WeeklyDigestService(mockPrisma, mockPrefsService, mockPushService, undefined, {
+        enqueue,
+      });
+      expect(await withEmail.deliverDigest(digest)).toBe(true);
+      return enqueue;
+    };
+
+    it("queues one email per week for users with email enabled", async () => {
+      expect(await deliver({ emailEnabled: true })).toHaveBeenCalledWith({
+        recipients: ["u-1"],
+        dedupeKey: "weekly-digest:u-1:2026-06-01",
+        notification: expect.objectContaining({ kind: "weekly-digest", gamesWon: 2, unclaimedCount: 1 }),
+      });
+      expect(await deliver({ emailEnabled: false })).not.toHaveBeenCalled();
+    });
+
+    it("still delivers the other channels when the queue is down", async () => {
+      await deliver(
+        { emailEnabled: true, pushEnabled: true },
+        jest.fn().mockRejectedValue(new Error("redis down")),
+      );
+      expect(mockPushService.sendPushToUser).toHaveBeenCalled();
+    });
+
+    it("does not add a second inbox entry when the batch is run again", async () => {
+      mockPrisma.notificationDelivery.findFirst.mockResolvedValueOnce({ id: "del-1" });
+      await deliver({ emailEnabled: true });
+      expect(mockPrisma.notificationDelivery.create).not.toHaveBeenCalled();
+    });
   });
 });

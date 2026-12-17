@@ -37,6 +37,8 @@ import {
 } from './onChainReader';
 import { NotificationPreferencesService } from './notificationPreferencesService';
 import { PushService } from './pushService';
+import { getEmailRuntime } from './email/emailRuntime';
+import { logger } from '../utils/logger';
 import { getStellarConfig, type StellarConfig } from '../config/stellarConfig';
 import { buildRoundResolution } from '../domain/roundResolution';
 import { contextLogger, maskWalletAddress } from '../utils/logger';
@@ -195,6 +197,15 @@ export class RoundService {
       });
     } catch {
       // Push is advisory; resolution already succeeded.
+    }
+  }
+
+  /** Best-effort email to the winner that the prize can be claimed (#1896). Never throws. */
+  private async notifyWinner(arenaId: string, winner: string): Promise<void> {
+    try {
+      await getEmailRuntime(this.prisma)?.notifier.payoutReady(arenaId, winner);
+    } catch (err) {
+      logger.warn({ arenaId, err }, 'Payout-ready email could not be queued');
     }
   }
 
@@ -494,6 +505,8 @@ export class RoundService {
 
       // Best-effort round phase push fan-out (#1571); never fails resolution.
       void this.notifyRoundResolved(round.arenaId, round.roundNumber, input.allActivePlayerIds).catch(() => {});
+
+      if (onChainWinner) void this.notifyWinner(round.arenaId, onChainWinner);
 
       const duration = (Date.now() - start) / 1000;
       roundResolutionDuration.observe(duration);

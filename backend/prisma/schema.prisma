@@ -205,7 +205,15 @@ model NotificationPreference {
   payoutNotifications      Boolean  @default(true) @map("payout_notifications")
   eliminationNotifications Boolean  @default(true) @map("elimination_notifications")
   digestNotifications      Boolean  @default(true) @map("digest_notifications")
+  // Never mailed until emailVerifiedAt is set; changing it clears that (#1896).
   email                    String?
+  emailLocale              String   @default("en") @map("email_locale") // "en" | "es"
+  emailVerifiedAt          DateTime? @map("email_verified_at")
+  // SHA-256 of the token in the latest verification link.
+  emailVerificationHash    String?  @unique @map("email_verification_hash")
+  emailVerificationExpires DateTime? @map("email_verification_expires")
+  // Categories unsubscribed from by email only: "round" | "payout" | "elimination" | "digest".
+  emailOptOuts             String[] @default([]) @map("email_opt_outs")
   pushToken                String?  @map("push_token")
   createdAt                DateTime @default(now()) @map("created_at")
   updatedAt                DateTime @updatedAt @map("updated_at")
@@ -215,10 +223,20 @@ model NotificationPreference {
   @@map("notification_preferences")
 }
 
+// Addresses that bounced or complained (#1896). Keyed by an HMAC of the
+// address, so the block outlives erasure without storing the address.
+model EmailSuppression {
+  addressHash String   @id @map("address_hash")
+  reason      String // "bounce" | "complaint"
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("email_suppressions")
+}
+
 model NotificationDelivery {
   id        String    @id @default(uuid())
   userId    String    @map("user_id")
-  type      String // "round" | "payout" | "elimination"
+  type      String // "round" | "payout" | "elimination" | "rematch" | "digest"
   channel   String // "email" | "push" | "in_app"
   status    String // "pending" | "sent" | "delivered" | "failed"
   dedupeKey String    @map("dedupe_key")

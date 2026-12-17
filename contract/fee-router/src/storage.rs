@@ -1,4 +1,4 @@
-use crate::types::{FeeRouterError, PendingDestinationShare, PendingShareChange};
+use crate::types::{FeeRouterError, PendingDestinationShare, PendingShareChange, PendingUpgrade};
 use soroban_sdk::{Address, Env, IntoVal, Val, contracttype};
 
 // ─── TTL constants (matching arena/staking pattern) ──────────────────────────
@@ -35,7 +35,17 @@ pub enum DataKey {
     JackpotShareBps,
     /// Pending timelocked change to `JackpotShareBps` (#1903).
     PendingJackpotShare,
+    /// Version of the storage layout the data is in.
+    StorageVersion,
+    /// Emergency pause flag.
+    Paused,
+    /// Pending timelocked upgrade.
+    PendingUpgrade,
 }
+
+/// Storage layout this code reads and writes. Version 1 is the original
+/// layout; the keys added since are optional, so it has not changed.
+pub const CURRENT_STORAGE_VERSION: u32 = 1;
 
 pub struct RouterStorage;
 
@@ -50,6 +60,71 @@ impl RouterStorage {
                 PERSISTENT_TTL_EXTEND_TO,
             );
         }
+    }
+
+    // ── storage version ───────────────────────────────────────────────────────
+
+    /// Routers deployed before the version was recorded are in layout 1.
+    pub fn load_storage_version(env: &Env) -> u32 {
+        Self::extend(env, &DataKey::StorageVersion);
+        env.storage()
+            .persistent()
+            .get(&DataKey::StorageVersion)
+            .unwrap_or(1)
+    }
+
+    pub fn save_storage_version(env: &Env, version: u32) {
+        env.storage()
+            .persistent()
+            .set(&DataKey::StorageVersion, &version);
+        Self::extend(env, &DataKey::StorageVersion);
+    }
+
+    pub fn require_current_storage_version(env: &Env) -> Result<(), FeeRouterError> {
+        if Self::load_storage_version(env) < CURRENT_STORAGE_VERSION {
+            return Err(FeeRouterError::MigrationPending);
+        }
+        Ok(())
+    }
+
+    /// No layout change needs data rewritten yet, so this only records the
+    /// version. `_max_steps` is part of the shared `migrate` interface.
+    pub fn migrate(env: &Env, _max_steps: u32) -> u32 {
+        Self::save_storage_version(env, CURRENT_STORAGE_VERSION);
+        CURRENT_STORAGE_VERSION
+    }
+
+    // ── pause ─────────────────────────────────────────────────────────────────
+
+    pub fn save_paused(env: &Env, paused: bool) {
+        env.storage().persistent().set(&DataKey::Paused, &paused);
+        Self::extend(env, &DataKey::Paused);
+    }
+
+    pub fn is_paused(env: &Env) -> bool {
+        Self::extend(env, &DataKey::Paused);
+        env.storage()
+            .persistent()
+            .get(&DataKey::Paused)
+            .unwrap_or(false)
+    }
+
+    // ── pending upgrade ───────────────────────────────────────────────────────
+
+    pub fn save_pending_upgrade(env: &Env, pending: &PendingUpgrade) {
+        env.storage()
+            .persistent()
+            .set(&DataKey::PendingUpgrade, pending);
+        Self::extend(env, &DataKey::PendingUpgrade);
+    }
+
+    pub fn load_pending_upgrade(env: &Env) -> Option<PendingUpgrade> {
+        Self::extend(env, &DataKey::PendingUpgrade);
+        env.storage().persistent().get(&DataKey::PendingUpgrade)
+    }
+
+    pub fn delete_pending_upgrade(env: &Env) {
+        env.storage().persistent().remove(&DataKey::PendingUpgrade);
     }
 
     // ── admin ─────────────────────────────────────────────────────────────────
@@ -200,12 +275,12 @@ impl RouterStorage {
         Self::extend(env, &key);
     }
 
-    pub fn load_pending_destination_share(env: &Env, key: DataKey) -> Option<PendingDestinationShare> {
-        Self::extend(env, &key);
-        env.storage().persistent().get(&key)
+    pub fn load_pending_destination_share(env: &Env, key: &DataKey) -> Option<PendingDestinationShare> {
+        Self::extend(env, key);
+        env.storage().persistent().get(key)
     }
 
-    pub fn delete_pending_destination_share(env: &Env, key: DataKey) {
-        env.storage().persistent().remove(&key);
+    pub fn delete_pending_destination_share(env: &Env, key: &DataKey) {
+        env.storage().persistent().remove(key);
     }
 }

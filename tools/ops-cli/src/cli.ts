@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Command, CommanderError } from "commander";
 import { registerArena } from "./commands/arena.js";
 import { registerFactory } from "./commands/factory.js";
+import { registerFeeRouter } from "./commands/fee-router.js";
 import { registerInvoke } from "./commands/invoke.js";
 import { registerOracle } from "./commands/oracle.js";
 import { registerRestore } from "./commands/restore.js";
@@ -39,6 +40,7 @@ export function buildProgram(makeContext: (options: GlobalOptions) => Context = 
   registerFactory(program, lazyContext);
   registerVault(program, lazyContext);
   registerOracle(program, lazyContext);
+  registerFeeRouter(program, lazyContext);
   registerInvoke(program, lazyContext);
   registerRestore(program, lazyContext);
   return program;

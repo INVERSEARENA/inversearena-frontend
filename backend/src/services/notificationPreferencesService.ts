@@ -5,7 +5,25 @@
  * Ensures round and payout notices honor per-channel opt-in and deduplicate delivery.
  */
 
-import { PrismaClient, type NotificationPreference, type NotificationDelivery } from "@prisma/client";
+import { PrismaClient, type NotificationPreference } from "@prisma/client";
+
+export type NotificationPreferenceType = "round" | "payout" | "elimination" | "rematch" | "digest";
+
+/** What an unsubscribe link, or a user's settings, can turn off for email alone (#1896). */
+export const EMAIL_CATEGORIES = ["round", "payout", "elimination", "digest"] as const;
+export type EmailCategory = (typeof EMAIL_CATEGORIES)[number];
+
+/** A rematch is a round invitation, so it follows the round preference (#1572). */
+export function emailCategory(type: NotificationPreferenceType): EmailCategory {
+  return type === "rematch" ? "round" : type;
+}
+
+export const EMAIL_LOCALES = ["en", "es"] as const;
+export type EmailLocale = (typeof EMAIL_LOCALES)[number];
+
+export function normalizeEmail(address: string): string {
+  return address.trim().toLowerCase();
+}
 
 export interface NotificationPreferences {
   userId: string;
@@ -17,13 +35,35 @@ export interface NotificationPreferences {
   eliminationNotifications: boolean;
   digestNotifications?: boolean;
   email?: string;
+  /** Set by the verification link only. Unverified addresses are never mailed. */
+  emailVerified?: boolean;
+  emailLocale?: EmailLocale;
+  emailOptOuts?: EmailCategory[];
   pushToken?: string;
+}
+
+function toPreferences(prefs: NotificationPreference): NotificationPreferences {
+  return {
+    userId: prefs.userId,
+    emailEnabled: prefs.emailEnabled,
+    pushEnabled: prefs.pushEnabled,
+    inAppEnabled: prefs.inAppEnabled,
+    roundNotifications: prefs.roundNotifications,
+    payoutNotifications: prefs.payoutNotifications,
+    eliminationNotifications: prefs.eliminationNotifications,
+    digestNotifications: prefs.digestNotifications ?? true,
+    emailVerified: prefs.emailVerifiedAt != null,
+    emailLocale: prefs.emailLocale === "es" ? "es" : "en",
+    emailOptOuts: (prefs.emailOptOuts ?? []) as EmailCategory[],
+    ...(prefs.email != null ? { email: prefs.email } : {}),
+    ...(prefs.pushToken != null ? { pushToken: prefs.pushToken } : {}),
+  };
 }
 
 export interface DeliveryRecord {
   id: string;
   userId: string;
-  type: "round" | "payout" | "elimination" | "rematch" | "digest";
+  type: NotificationPreferenceType;
   channel: "email" | "push" | "in_app";
   status: "pending" | "sent" | "delivered" | "failed";
   dedupeKey: string;
@@ -54,30 +94,36 @@ export class NotificationPreferencesService {
         payoutNotifications: true,
         eliminationNotifications: true,
         digestNotifications: true,
+        emailVerified: false,
+        emailLocale: "en",
+        emailOptOuts: [],
       };
     }
 
-    return {
-      userId: prefs.userId,
-      emailEnabled: prefs.emailEnabled,
-      pushEnabled: prefs.pushEnabled,
-      inAppEnabled: prefs.inAppEnabled,
-      roundNotifications: prefs.roundNotifications,
-      payoutNotifications: prefs.payoutNotifications,
-      eliminationNotifications: prefs.eliminationNotifications,
-      digestNotifications: (prefs as any).digestNotifications ?? true,
-      ...(prefs.email != null ? { email: prefs.email } : {}),
-      ...(prefs.pushToken != null ? { pushToken: prefs.pushToken } : {}),
-    };
+    return toPreferences(prefs);
   }
 
   /**
-   * Update user's notification preferences.
+   * Update user's notification preferences. A different `email` starts out
+   * unverified; `emailVerified` cannot be set here.
    */
   async updatePreferences(
     userId: string,
-    updates: Partial<NotificationPreferences>,
+    updates: { [K in keyof NotificationPreferences]?: NotificationPreferences[K] | undefined },
   ): Promise<NotificationPreferences> {
+    const email = updates.email === undefined ? undefined : normalizeEmail(updates.email);
+    if (email !== undefined) {
+      // One statement, so the new address is never stored as verified.
+      await this.prisma.notificationPreference.updateMany({
+        where: { userId, email: { not: email } },
+        data: {
+          email,
+          emailVerifiedAt: null,
+          emailVerificationHash: null,
+          emailVerificationExpires: null,
+        },
+      });
+    }
     const prefs = await this.prisma.notificationPreference.upsert({
       where: { userId },
       create: {
@@ -89,7 +135,9 @@ export class NotificationPreferencesService {
         payoutNotifications: updates.payoutNotifications ?? true,
         eliminationNotifications: updates.eliminationNotifications ?? true,
         digestNotifications: updates.digestNotifications ?? true,
-        ...(updates.email !== undefined ? { email: updates.email } : {}),
+        ...(email !== undefined ? { email } : {}),
+        ...(updates.emailLocale !== undefined ? { emailLocale: updates.emailLocale } : {}),
+        ...(updates.emailOptOuts !== undefined ? { emailOptOuts: [...new Set(updates.emailOptOuts)] } : {}),
         ...(updates.pushToken !== undefined ? { pushToken: updates.pushToken } : {}),
       },
       update: {
@@ -100,22 +148,14 @@ export class NotificationPreferencesService {
         ...(updates.payoutNotifications !== undefined && { payoutNotifications: updates.payoutNotifications }),
         ...(updates.eliminationNotifications !== undefined && { eliminationNotifications: updates.eliminationNotifications }),
         ...(updates.digestNotifications !== undefined && { digestNotifications: updates.digestNotifications }),
-        ...(updates.email !== undefined ? { email: updates.email } : {}),
+        ...(email !== undefined ? { email } : {}),
+        ...(updates.emailLocale !== undefined ? { emailLocale: updates.emailLocale } : {}),
+        ...(updates.emailOptOuts !== undefined ? { emailOptOuts: [...new Set(updates.emailOptOuts)] } : {}),
         ...(updates.pushToken !== undefined ? { pushToken: updates.pushToken } : {}),
       },
     });
 
-    return {
-      userId: prefs.userId,
-      emailEnabled: prefs.emailEnabled,
-      pushEnabled: prefs.pushEnabled,
-      inAppEnabled: prefs.inAppEnabled,
-      roundNotifications: prefs.roundNotifications,
-      payoutNotifications: prefs.payoutNotifications,
-      eliminationNotifications: prefs.eliminationNotifications,
-      ...(prefs.email != null ? { email: prefs.email } : {}),
-      ...(prefs.pushToken != null ? { pushToken: prefs.pushToken } : {}),
-    };
+    return toPreferences(prefs);
   }
 
   /**
@@ -123,13 +163,16 @@ export class NotificationPreferencesService {
    */
   async shouldNotify(
     userId: string,
-    type: "round" | "payout" | "elimination" | "rematch",
+    type: NotificationPreferenceType,
     channel: "email" | "push" | "in_app",
   ): Promise<boolean> {
     const prefs = await this.getPreferences(userId);
 
     // Check channel enabled
-    if (channel === "email" && !prefs.emailEnabled) return false;
+    if (channel === "email") {
+      if (!prefs.emailEnabled || !prefs.emailVerified) return false;
+      if (prefs.emailOptOuts?.includes(emailCategory(type))) return false;
+    }
     if (channel === "push" && !prefs.pushEnabled) return false;
     if (channel === "in_app" && !prefs.inAppEnabled) return false;
 
@@ -137,6 +180,7 @@ export class NotificationPreferencesService {
     if (type === "round" && !prefs.roundNotifications) return false;
     if (type === "payout" && !prefs.payoutNotifications) return false;
     if (type === "elimination" && !prefs.eliminationNotifications) return false;
+    if (type === "digest" && prefs.digestNotifications === false) return false;
     // A rematch is a fresh round invitation (#1572); it honours the same
     // round-notification opt-in rather than introducing a new preference.
     if (type === "rematch" && !prefs.roundNotifications) return false;
@@ -172,7 +216,7 @@ export class NotificationPreferencesService {
    */
   async recordDelivery(
     userId: string,
-    type: "round" | "payout" | "elimination" | "rematch",
+    type: NotificationPreferenceType,
     channel: "email" | "push" | "in_app",
     dedupeKey: string,
   ): Promise<string> {
@@ -237,6 +281,19 @@ export class NotificationPreferencesService {
     });
   }
 
+  /** Close a delivery that was still being retried when its attempts ran out. */
+  async failPending(
+    userId: string,
+    dedupeKey: string,
+    channel: "email" | "push" | "in_app",
+    error: string,
+  ): Promise<void> {
+    await this.prisma.notificationDelivery.updateMany({
+      where: { userId, dedupeKey, channel, status: "pending" },
+      data: { status: "failed", error },
+    });
+  }
+
   /**
    * Get delivery history for a user.
    */
@@ -256,7 +313,7 @@ export class NotificationPreferencesService {
     return deliveries.map((d) => ({
       id: d.id,
       userId: d.userId,
-      type: d.type as "round" | "payout" | "elimination" | "rematch",
+      type: d.type as NotificationPreferenceType,
       channel: d.channel as "email" | "push" | "in_app",
       status: d.status as "pending" | "sent" | "delivered" | "failed",
       dedupeKey: d.dedupeKey,

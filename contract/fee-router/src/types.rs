@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype};
+use soroban_sdk::{BytesN, contracterror, contracttype};
 
 /// Maximum allowed `staking_share_bps` value (100 %, i.e. all fees to stakers).
 pub const MAX_STAKING_SHARE_BPS: u32 = 10_000;
@@ -38,6 +38,10 @@ pub enum SplitDestination {
     Jackpot,
 }
 
+/// Timelock period (seconds) between `propose_upgrade` and `upgrade`. Matches
+/// the arena's upgrade timelock.
+pub const UPGRADE_TIMELOCK_SECS: u64 = 24 * 60 * 60;
+
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingShareChange {
@@ -58,6 +62,15 @@ pub struct PendingDestinationShare {
     /// The proposed new share, in basis points.
     pub new_bps: u32,
     /// Ledger timestamp after which the change may be committed.
+    pub execute_after: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingUpgrade {
+    /// Hash of the uploaded WASM to install.
+    pub wasm_hash: BytesN<32>,
+    /// Ledger timestamp from which the upgrade may be applied.
     pub execute_after: u64,
 }
 
@@ -92,4 +105,14 @@ pub enum FeeRouterError {
     DestinationNotSet = 12,
     /// No timelocked destination-share change has been proposed.
     NoPendingDestinationShare = 13,
+    /// The router is paused; no fees are taken in or flushed.
+    Paused = 14,
+    /// Storage is in an older layout; call `migrate` first.
+    MigrationPending = 15,
+    /// No upgrade has been proposed.
+    NoPendingUpgrade = 16,
+    /// The timelock on the pending upgrade has not yet elapsed.
+    UpgradeTimelockPending = 17,
+    /// The hash passed to `upgrade` is not the proposed one.
+    UpgradeHashMismatch = 18,
 }

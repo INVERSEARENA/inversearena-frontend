@@ -31,6 +31,7 @@ import { paymentEnvVars } from "./envDomains/paymentEnvVars";
 import { workerEnvVars } from "./envDomains/workerEnvVars";
 import { rateLimitEnvVars } from "./envDomains/rateLimitEnvVars";
 import { webPushEnvVars } from "./envDomains/webPushEnvVars";
+import { emailEnvVars } from "./envDomains/emailEnvVars";
 import { otelEnvVars } from "./envDomains/otelEnvVars";
 
 export const ENV_VARS = {
@@ -46,6 +47,7 @@ export const ENV_VARS = {
   ...workerEnvVars,
   ...rateLimitEnvVars,
   ...webPushEnvVars,
+  ...emailEnvVars,
   ...otelEnvVars,
 } satisfies Record<string, EnvVarSpec>;
 

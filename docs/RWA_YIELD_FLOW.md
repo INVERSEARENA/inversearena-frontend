@@ -221,7 +221,20 @@ anyone calls commit_staking_share()
   → new_bps takes effect
 ```
 
-### 9.5 Contract Responsibilities
+### 9.5 Lifecycle and Emergency Pause
+
+The admin can `pause()` the router. While it is paused:
+
+- `flush` returns `Paused`. Accumulated balances stay in the router and can be flushed after `unpause()`.
+- `receive_fees` returns `Paused` before any token moves, so the fee stays with the sender, who can retry after `unpause()`. A caller that must not fail during a pause has to handle the error and keep the fee itself. The router never holds a fee it has not recorded.
+
+Upgrades are timelocked. `propose_upgrade(hash)` starts a 24 hour timelock and `upgrade(hash)` applies exactly that hash afterwards. `cancel_upgrade()` drops the proposal. All three work while the router is paused, so a defect can be contained first and fixed second. An upgrade replaces only code: the per-token accumulated balances and the pause flag are kept.
+
+`storage_version()` and `migrate(caller, max_steps)` work as in the other contracts. If an upgrade changes the storage layout, fees and flushes return `MigrationPending` until `migrate` has run.
+
+Routers deployed before these entrypoints existed cannot gain them. Flush and replace those once.
+
+### 9.6 Contract Responsibilities
 
 | Contract | Role in Fee Flow |
 |---|---|
@@ -229,7 +242,7 @@ anyone calls commit_staking_share()
 | `fee-router` | Holds fees, splits by governed ratio, calls staking and treasury |
 | `staking/lib.rs` | Receives `distribute_rewards` call; increases reward rate for stakers |
 
-### 9.6 Events
+### 9.7 Events
 
 | Topic | Emitting Function | Data Fields |
 |---|---|---|
@@ -240,6 +253,10 @@ anyone calls commit_staking_share()
 | `SHPR_PRO` | `propose_staking_share()` | `(new_bps, execute_after)` |
 | `SHPR_SET` | `commit_staking_share()` | `(new_bps)` |
 | `SHPR_CNC` | `cancel_staking_share()` | `()` |
+| `PAUSED` / `UNPAUSED` | `pause()` / `unpause()` | `()` |
+| `UP_PROP` | `propose_upgrade()` | `(new_wasm_hash, execute_after)` |
+| `UP_EXEC` | `upgrade()` | `(new_wasm_hash)` |
+| `UP_CANC` | `cancel_upgrade()` | `()` |
 
 ---
 

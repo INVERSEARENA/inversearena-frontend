@@ -1,4 +1,4 @@
-import { resolveClientIp, UNTRUSTED_CLIENT_BUCKET } from "../src/ip";
+import { clientAddressBlock, resolveClientIp, UNTRUSTED_CLIENT_BUCKET } from "../src/ip";
 
 describe("IP Resolution behind N trusted proxies", () => {
   const originalEnv = process.env.TRUSTED_PROXY_COUNT;
@@ -94,5 +94,28 @@ describe("IP Resolution behind N trusted proxies", () => {
       expect(resolveClientIp(headers, 3)).toBe("proxy1");
       expect(resolveClientIp(headers, 4)).toBe("client-ip");
     });
+  });
+});
+
+describe("clientAddressBlock", () => {
+  it.each([
+    ["203.0.113.7", "203.0.113.7"],
+    ["unknown", "unknown"],
+    ["2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"],
+    ["2001:0DB8:0001:0002::1", "2001:db8:1:2::/64"],
+    ["2001:db8::1", "2001:db8:0:0::/64"],
+    ["[fe80::1%eth0]", "fe80:0:0:0::/64"],
+    ["::1", "0:0:0:0::/64"],
+    ["::ffff:203.0.113.7", "203.0.113.7"],
+    ["::ffff:cb00:7107", "203.0.113.7"],
+    ["not:an:address", "not:an:address"],
+    ["1::2::3", "1::2::3"],
+    ["::ffff:999.0.0.1", "::ffff:999.0.0.1"],
+  ])("maps %s to %s", (ip, block) => {
+    expect(clientAddressBlock(ip)).toBe(block);
+  });
+
+  it("keeps neighbouring /64 networks apart", () => {
+    expect(clientAddressBlock("2001:db8:1:2::1")).not.toBe(clientAddressBlock("2001:db8:1:3::1"));
   });
 });

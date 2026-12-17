@@ -64,6 +64,11 @@ export const DEFAULT_POLICY_TABLE: Record<RouteClass, RateLimitPolicyConfig> = {
     points: 120,
     durationSeconds: 60,
   },
+  EMAIL_VERIFICATION: {
+    keyPrefix: "rl:email:verification",
+    points: 5,
+    durationSeconds: 3600,
+  },
 };
 
 /**
@@ -133,6 +138,12 @@ export function getRoutePolicy(routeClass: RouteClass): RateLimitPolicyConfig {
         keyPrefix: process.env.RATE_LIMIT_ARENA_CHAT_ARENA_PREFIX ?? base.keyPrefix,
         points: readPositiveInt("RATE_LIMIT_ARENA_CHAT_ARENA_POINTS", base.points),
         durationSeconds: readPositiveInt("RATE_LIMIT_ARENA_CHAT_ARENA_WINDOW_SECONDS", base.durationSeconds),
+      };
+    case "EMAIL_VERIFICATION":
+      return {
+        keyPrefix: base.keyPrefix,
+        points: readPositiveInt("RATE_LIMIT_EMAIL_VERIFICATION_POINTS", base.points),
+        durationSeconds: readPositiveInt("RATE_LIMIT_EMAIL_VERIFICATION_WINDOW_SECONDS", base.durationSeconds),
       };
   }
 }

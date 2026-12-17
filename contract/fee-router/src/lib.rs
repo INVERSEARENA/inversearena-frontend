@@ -9,20 +9,27 @@ mod tests;
 #[cfg(test)]
 mod auth_tests;
 
+#[cfg(test)]
+mod lifecycle_tests;
+
+#[cfg(test)]
+mod storage_layout_fixture;
+
 use soroban_sdk::{
-    Address, Env, IntoVal, Symbol, contract, contractclient, contractimpl, symbol_short, token,
+    Address, BytesN, Env, IntoVal, Symbol, contract, contractclient, contractimpl, symbol_short, token,
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
 };
 use storage::RouterStorage;
 use types::{
     FeeRouterError, MAX_STAKING_SHARE_BPS, MIN_FLUSH_AMOUNT, PendingDestinationShare,
-    PendingShareChange, SplitDestination, JACKPOT_SHARE_TIMELOCK_SECS, RESERVE_SHARE_TIMELOCK_SECS,
-    STAKING_SHARE_TIMELOCK_SECS,
+    PendingShareChange, PendingUpgrade, SplitDestination, JACKPOT_SHARE_TIMELOCK_SECS,
+    RESERVE_SHARE_TIMELOCK_SECS, STAKING_SHARE_TIMELOCK_SECS, UPGRADE_TIMELOCK_SECS,
 };
 
 /// Fee router contract ABI/storage version.
 /// Bump this whenever storage layout or public function signatures change.
-const CONTRACT_VERSION: u32 = 1;
+/// Version 2 added the upgrade, migration and pause entrypoints.
+const CONTRACT_VERSION: u32 = 2;
 
 /// Minimal interface for the staking contract we call into.
 ///
@@ -81,6 +88,7 @@ impl FeeRouterContract {
         RouterStorage::save_staking_contract(&env, &staking_contract);
         RouterStorage::save_treasury(&env, &treasury);
         RouterStorage::save_staking_share_bps(&env, staking_share_bps);
+        RouterStorage::save_storage_version(&env, storage::CURRENT_STORAGE_VERSION);
 
         env.events().publish(
             (symbol_short!("INIT"),),
@@ -94,6 +102,104 @@ impl FeeRouterContract {
         CONTRACT_VERSION
     }
 
+    /// Return the version of the storage layout this instance's data is in.
+    pub fn storage_version(env: Env) -> u32 {
+        RouterStorage::load_storage_version(&env)
+    }
+
+    /// Migrate storage to the layout this code expects (admin only,
+    /// idempotent). Returns the resulting storage version.
+    ///
+    /// Until it has run after a layout-changing upgrade, `receive_fees`,
+    /// `flush` and further upgrades return `MigrationPending`.
+    pub fn migrate(env: Env, caller: Address, max_steps: u32) -> Result<u32, FeeRouterError> {
+        caller.require_auth();
+        if caller != RouterStorage::load_admin(&env)? {
+            return Err(FeeRouterError::Unauthorized);
+        }
+        Ok(RouterStorage::migrate(&env, max_steps))
+    }
+
+    // ── Upgrade (timelocked) ───────────────────────────────────────────────────
+
+    /// Propose an upgrade to `new_wasm_hash` (admin only).
+    ///
+    /// Nothing is applied until `upgrade` is called with the same hash at
+    /// least `UPGRADE_TIMELOCK_SECS` later. A new proposal replaces the
+    /// previous one and restarts the timelock. Works while paused, so an
+    /// emergency pause can be followed by a timelocked recovery upgrade.
+    pub fn propose_upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), FeeRouterError> {
+        RouterStorage::require_current_storage_version(&env)?;
+        Self::require_admin(&env)?;
+        let execute_after = env
+            .ledger()
+            .timestamp()
+            .checked_add(UPGRADE_TIMELOCK_SECS)
+            .ok_or(FeeRouterError::ArithmeticOverflow)?;
+        RouterStorage::save_pending_upgrade(
+            &env,
+            &PendingUpgrade {
+                wasm_hash: new_wasm_hash.clone(),
+                execute_after,
+            },
+        );
+        env.events()
+            .publish((symbol_short!("UP_PROP"),), (new_wasm_hash, execute_after));
+        Ok(())
+    }
+
+    /// Apply the proposed upgrade once its timelock has elapsed (admin only).
+    ///
+    /// `new_wasm_hash` must be the proposed hash, so the admin signs for the
+    /// exact code being installed. Only the code changes: every storage entry,
+    /// including the per-token accumulated balances, is left as it was.
+    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), FeeRouterError> {
+        RouterStorage::require_current_storage_version(&env)?;
+        Self::require_admin(&env)?;
+        let pending = RouterStorage::load_pending_upgrade(&env)
+            .ok_or(FeeRouterError::NoPendingUpgrade)?;
+        if pending.wasm_hash != new_wasm_hash {
+            return Err(FeeRouterError::UpgradeHashMismatch);
+        }
+        if env.ledger().timestamp() < pending.execute_after {
+            return Err(FeeRouterError::UpgradeTimelockPending);
+        }
+        RouterStorage::delete_pending_upgrade(&env);
+        env.deployer()
+            .update_current_contract_wasm(new_wasm_hash.clone());
+        env.events()
+            .publish((symbol_short!("UP_EXEC"),), new_wasm_hash);
+        Ok(())
+    }
+
+    /// Cancel a pending upgrade (admin only).
+    pub fn cancel_upgrade(env: Env) -> Result<(), FeeRouterError> {
+        Self::require_admin(&env)?;
+        RouterStorage::load_pending_upgrade(&env).ok_or(FeeRouterError::NoPendingUpgrade)?;
+        RouterStorage::delete_pending_upgrade(&env);
+        env.events().publish((symbol_short!("UP_CANC"),), ());
+        Ok(())
+    }
+
+    // ── Emergency pause ────────────────────────────────────────────────────────
+
+    /// Block `receive_fees` and `flush` (admin only). Accumulated balances
+    /// stay in the router and can be flushed after `unpause`.
+    pub fn pause(env: Env) -> Result<(), FeeRouterError> {
+        Self::require_admin(&env)?;
+        RouterStorage::save_paused(&env, true);
+        env.events().publish((symbol_short!("PAUSED"),), ());
+        Ok(())
+    }
+
+    /// Resume `receive_fees` and `flush` (admin only).
+    pub fn unpause(env: Env) -> Result<(), FeeRouterError> {
+        Self::require_admin(&env)?;
+        RouterStorage::save_paused(&env, false);
+        env.events().publish((symbol_short!("UNPAUSED"),), ());
+        Ok(())
+    }
+
     // ── Fee ingestion ──────────────────────────────────────────────────────────
 
     /// Receive arena platform fees into the router.
@@ -103,6 +209,11 @@ impl FeeRouterContract {
     /// their address before invoking this.
     ///
     /// Fees accumulate per-token until `flush` is called.
+    ///
+    /// While the router is paused this returns `Paused` before any token
+    /// moves. The fees stay with `sender`, whose transaction can be retried
+    /// after `unpause`, so a pause never takes in tokens it does not account
+    /// for.
     pub fn receive_fees(
         env: Env,
         sender: Address,
@@ -111,6 +222,7 @@ impl FeeRouterContract {
     ) -> Result<(), FeeRouterError> {
         sender.require_auth();
         RouterStorage::load_admin(&env)?; // ensure initialized
+        Self::require_operational(&env)?;
 
         let token_client = token::TokenClient::new(&env, &token);
         token_client.transfer(&sender, &env.current_contract_address(), &amount);
@@ -130,7 +242,7 @@ impl FeeRouterContract {
 
     /// Flush accumulated fees for `token`.
     ///
-    /// Callable by anyone.
+    /// Callable by anyone, unless the router is paused (`Paused`).
     ///
     /// ## Split logic
     ///
@@ -158,6 +270,7 @@ impl FeeRouterContract {
     /// * `FEE_DEFR` — `(token, deferred_amount)`, staking pool empty
     pub fn flush(env: Env, token: Address) -> Result<(), FeeRouterError> {
         RouterStorage::load_admin(&env)?; // ensure initialized
+        Self::require_operational(&env)?;
 
         let total = RouterStorage::load_balance(&env, &token);
         if total < MIN_FLUSH_AMOUNT {
@@ -509,10 +622,10 @@ impl FeeRouterContract {
         RouterStorage::save_destination_share(&env, share_key, change.new_bps);
         match change.destination {
             SplitDestination::Reserve => {
-                RouterStorage::delete_pending_destination_share(&env, reserve_key)
+                RouterStorage::delete_pending_destination_share(&env, &reserve_key)
             }
             SplitDestination::Jackpot => {
-                RouterStorage::delete_pending_destination_share(&env, jackpot_key)
+                RouterStorage::delete_pending_destination_share(&env, &jackpot_key)
             }
         }
 
@@ -531,8 +644,8 @@ impl FeeRouterContract {
         if !found {
             return Err(FeeRouterError::NoPendingDestinationShare);
         }
-        RouterStorage::delete_pending_destination_share(&env, reserve_key);
-        RouterStorage::delete_pending_destination_share(&env, jackpot_key);
+        RouterStorage::delete_pending_destination_share(&env, &reserve_key);
+        RouterStorage::delete_pending_destination_share(&env, &jackpot_key);
         env.events().publish((symbol_short!("DSH_CNC"),), ());
         Ok(())
     }
@@ -597,11 +710,11 @@ impl FeeRouterContract {
     }
 
     pub fn pending_destination_share(env: Env) -> Option<PendingDestinationShare> {
-        RouterStorage::load_pending_destination_share(&env, storage::DataKey::PendingReserveShare)
+        RouterStorage::load_pending_destination_share(&env, &storage::DataKey::PendingReserveShare)
             .or_else(|| {
                 RouterStorage::load_pending_destination_share(
                     &env,
-                    storage::DataKey::PendingJackpotShare,
+                    &storage::DataKey::PendingJackpotShare,
                 )
             })
     }
@@ -610,11 +723,28 @@ impl FeeRouterContract {
         RouterStorage::load_pending_share_change(&env)
     }
 
+    pub fn pending_upgrade(env: Env) -> Option<PendingUpgrade> {
+        RouterStorage::load_pending_upgrade(&env)
+    }
+
+    pub fn is_paused(env: Env) -> bool {
+        RouterStorage::is_paused(&env)
+    }
+
     pub fn accumulated_balance(env: Env, token: Address) -> i128 {
         RouterStorage::load_balance(&env, &token)
     }
 
     // ── Internal helpers ───────────────────────────────────────────────────────
+
+    /// Fund-moving entrypoints need current storage and an unpaused router.
+    fn require_operational(env: &Env) -> Result<(), FeeRouterError> {
+        RouterStorage::require_current_storage_version(env)?;
+        if RouterStorage::is_paused(env) {
+            return Err(FeeRouterError::Paused);
+        }
+        Ok(())
+    }
 
     fn require_admin(env: &Env) -> Result<Address, FeeRouterError> {
         let admin = RouterStorage::load_admin(env)?;

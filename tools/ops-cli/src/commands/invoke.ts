@@ -14,7 +14,7 @@ export function registerInvoke(program: Command, context: () => Context) {
   program
     .command("invoke <contract> <method> [args...]")
     .description(
-      "Call any method. <contract> is a kind (factory, oracle, vault, staking, payout), arena:<id>, or a C... id with --kind",
+      "Call any method. <contract> is a kind (factory, oracle, vault, staking, payout, reserve, feeRouter), arena:<id>, or a C... id with --kind",
     )
     .option("--kind <kind>", `spec to use for a raw C... id with --wasm-dir (${Object.keys(WASM_FILES).join(", ")})`, "arena")
     .action(async (target: string, method: string, args: string[], opts: { kind: string }) => {

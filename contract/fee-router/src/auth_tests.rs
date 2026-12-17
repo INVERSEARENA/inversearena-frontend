@@ -6,13 +6,13 @@
 #![cfg(test)]
 
 #[path = "../../test-support/auth.rs"]
-mod auth;
+pub(crate) mod auth;
 
-use crate::types::{MIN_FLUSH_AMOUNT, STAKING_SHARE_TIMELOCK_SECS};
+use crate::types::{MIN_FLUSH_AMOUNT, STAKING_SHARE_TIMELOCK_SECS, UPGRADE_TIMELOCK_SECS};
 use crate::{FeeRouterContract, FeeRouterContractClient};
 use auth::{Call, assert_exact_auth, assert_rejects_signer, call, mint, new_token, sign};
 use soroban_sdk::{
-    Address, Env, IntoVal, Val, Vec,
+    Address, BytesN, Env, IntoVal, Val, Vec,
     testutils::{Address as _, Ledger as _},
 };
 use staking::{StakingContract, StakingContractClient};
@@ -194,4 +194,46 @@ fn accept_admin_requires_exactly_the_proposed_admin() {
     let invoke = || fx.client.try_accept_admin().is_ok();
     assert_rejects_signer(&fx.env, &fx.admin, &tree, invoke);
     assert_exact_auth(&fx.env, &next, &tree, invoke);
+}
+
+#[test]
+fn pause_and_unpause_require_exactly_the_admin() {
+    let fx = fixture();
+    fx.assert_admin_only(fx.tree("pause", ()), || fx.client.try_pause().is_ok());
+    fx.assert_admin_only(fx.tree("unpause", ()), || fx.client.try_unpause().is_ok());
+}
+
+#[test]
+fn migrate_requires_the_admin_as_caller() {
+    let fx = fixture();
+    let tree = fx.tree("migrate", (fx.admin.clone(), 10u32));
+    fx.assert_admin_only(tree, || fx.client.try_migrate(&fx.admin, &10).is_ok());
+
+    // Signing for yourself is not enough: the caller has to be the admin.
+    sign(&fx.env, &fx.intruder, &fx.tree("migrate", (fx.intruder.clone(), 10u32)));
+    assert_eq!(
+        fx.client.try_migrate(&fx.intruder, &10),
+        Err(Ok(crate::types::FeeRouterError::Unauthorized))
+    );
+}
+
+#[test]
+fn upgrade_governance_requires_exactly_the_admin() {
+    let fx = fixture();
+    fx.env.ledger().with_mut(|li| li.timestamp = 1_700_000_000);
+    // Any uploaded code works: this only checks who may install it.
+    let hash: BytesN<32> = fx.env.deployer().upload_contract_wasm(crate::lifecycle_tests::WASM);
+    fx.assert_admin_only(fx.tree("propose_upgrade", (hash.clone(),)), || {
+        fx.client.try_propose_upgrade(&hash).is_ok()
+    });
+    fx.assert_admin_only(fx.tree("cancel_upgrade", ()), || {
+        fx.client.try_cancel_upgrade().is_ok()
+    });
+
+    sign(&fx.env, &fx.admin, &fx.tree("propose_upgrade", (hash.clone(),)));
+    fx.client.propose_upgrade(&hash);
+    fx.env.ledger().with_mut(|li| li.timestamp += UPGRADE_TIMELOCK_SECS);
+    fx.assert_admin_only(fx.tree("upgrade", (hash.clone(),)), || {
+        fx.client.try_upgrade(&hash).is_ok()
+    });
 }

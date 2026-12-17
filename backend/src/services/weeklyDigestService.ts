@@ -17,6 +17,7 @@ import { logger } from "../utils/logger";
 import { NotificationPreferencesService } from "./notificationPreferencesService";
 import { PushService } from "./pushService";
 import { ClaimInboxService } from "./claimInboxService";
+import type { EmailNotifier } from "./email/emailNotifier";
 
 export interface DigestUnclaimedItem {
   arenaId: string;
@@ -74,6 +75,7 @@ export class WeeklyDigestService {
     private readonly prefsService?: NotificationPreferencesService,
     private readonly pushService?: PushService,
     private readonly claimService?: ClaimInboxService,
+    private readonly emailNotifier?: Pick<EmailNotifier, "enqueue">,
   ) {}
 
   /**
@@ -235,19 +237,48 @@ export class WeeklyDigestService {
 
     const dedupeKey = `weekly-digest:${digest.userId}:${digest.period.start.slice(0, 10)}`;
 
-    // 1. In-App delivery
-    await this.prisma.notificationDelivery.create({
-      data: {
-        userId: digest.userId,
-        type: "round", // mapped or type
-        channel: "in_app",
-        status: "delivered",
-        dedupeKey,
-        sentAt: new Date(),
-      },
+    // 1. In-App delivery, once even if the batch is run again
+    const inApp = await this.prisma.notificationDelivery.findFirst({
+      where: { userId: digest.userId, dedupeKey, channel: "in_app" },
+      select: { id: true },
     });
+    if (!inApp) {
+      await this.prisma.notificationDelivery.create({
+        data: {
+          userId: digest.userId,
+          type: "round", // mapped or type
+          channel: "in_app",
+          status: "delivered",
+          dedupeKey,
+          sentAt: new Date(),
+        },
+      });
+    }
 
-    // 2. Push delivery if enabled
+    // 2. Email delivery if enabled (#1896). The queue retries it, and the
+    // ledger keeps it to one per week.
+    if (prefs?.emailEnabled && this.emailNotifier) {
+      try {
+        await this.emailNotifier.enqueue({
+          recipients: [digest.userId],
+          dedupeKey,
+          notification: {
+            kind: "weekly-digest",
+            periodStart: digest.period.start,
+            periodEnd: digest.period.end,
+            gamesPlayed: digest.results.gamesPlayed,
+            gamesWon: digest.results.gamesWon,
+            winRate: digest.results.winRate,
+            netYieldEarned: digest.results.netYieldEarned,
+            unclaimedCount: digest.unclaimedFunds.count,
+          },
+        });
+      } catch (err) {
+        logger.warn({ userId: digest.userId, err }, "Weekly digest email could not be queued");
+      }
+    }
+
+    // 3. Push delivery if enabled
     if (prefs?.pushEnabled && this.pushService) {
       const unclaimedMsg =
         digest.unclaimedFunds.count > 0

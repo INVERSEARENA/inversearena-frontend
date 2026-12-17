@@ -175,7 +175,7 @@ fn test_initialize_sets_state() {
 
     router.initialize(&admin, &staking_id, &treasury, &5_000u32);
 
-    assert_eq!(router.version(), 1u32);
+    assert_eq!(router.version(), 2u32);
     assert_eq!(router.staking_share_bps(), 5_000u32);
     assert_eq!(router.admin(), admin);
     assert_eq!(router.treasury(), treasury);

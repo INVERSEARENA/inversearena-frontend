@@ -64,7 +64,14 @@
         "set_reserve",
         "set_jackpot",
         "propose_destination_share",
-        "commit_destination_share"
+        "commit_destination_share",
+        "storage_version",
+        "migrate",
+        "propose_upgrade",
+        "upgrade",
+        "cancel_upgrade",
+        "pause",
+        "unpause"
       ]
     },
     "reserve": {
