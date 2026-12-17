@@ -1,7 +1,12 @@
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
-import { arenaMessageService } from "../services/arenaMessageService";
+import {
+  ArenaMessageService,
+  arenaMessageService,
+  RateLimitExceededError,
+  type ArenaChatLimiter,
+} from "../services/arenaMessageService";
 import { apiError } from "../utils/apiError";
 import type { Request } from "express";
 
@@ -22,12 +27,27 @@ interface AuthRequest extends Request {
   wallet?: string;
 }
 
-export function createArenaMessagesRouter(requireAuth: RequestHandler) {
+export interface ArenaMessagesRouterDeps {
+  requireAuth: RequestHandler;
+  service?: ArenaMessageService;
+  limiter?: ArenaChatLimiter;
+}
+
+export function createArenaMessagesRouter(
+  requireAuthOrDeps: RequestHandler | ArenaMessagesRouterDeps,
+) {
+  const deps: ArenaMessagesRouterDeps =
+    typeof requireAuthOrDeps === "function"
+      ? { requireAuth: requireAuthOrDeps }
+      : requireAuthOrDeps;
   const router = Router({ mergeParams: true });
+  const service =
+    deps.service ??
+    (deps.limiter ? new ArenaMessageService({ limiter: deps.limiter }) : arenaMessageService);
 
   router.post(
     "/:arenaId/messages",
-    requireAuth,
+    deps.requireAuth,
     asyncHandler(async (req: AuthRequest, res) => {
       const { arenaId } = req.params;
       const { content, messageType } = PostMessageSchema.parse(req.body);
@@ -38,7 +58,7 @@ export function createArenaMessagesRouter(requireAuth: RequestHandler) {
       }
 
       try {
-        const message = await arenaMessageService.postMessage(
+        const message = await service.postMessage(
           arenaId,
           userId,
           content,
@@ -52,9 +72,26 @@ export function createArenaMessagesRouter(requireAuth: RequestHandler) {
           createdAt: message?.createdAt.toISOString(),
         });
       } catch (error) {
+        if (error instanceof RateLimitExceededError) {
+          res.set("Retry-After", String(error.retryAfterSeconds));
+          return res.status(429).json({
+            error: {
+              code: "CHAT_RATE_LIMITED",
+              message: "Too many chat messages. Please retry later.",
+              retryAfterSeconds: error.retryAfterSeconds,
+            },
+          });
+        }
         const err = error as Error;
         if (err.message.includes("Rate limit")) {
-          return apiError(res, 429, err.message);
+          res.set("Retry-After", "1");
+          return res.status(429).json({
+            error: {
+              code: "CHAT_RATE_LIMITED",
+              message: "Too many chat messages. Please retry later.",
+              retryAfterSeconds: 1,
+            },
+          });
         }
         if (err.message.includes("exceeds maximum")) {
           return apiError(res, 400, err.message);
@@ -70,7 +107,7 @@ export function createArenaMessagesRouter(requireAuth: RequestHandler) {
       const { arenaId } = req.params;
       const { limit } = GetMessagesSchema.parse(req.query);
 
-      const messages = await arenaMessageService.getArenaMessages(arenaId, limit);
+      const messages = await service.getArenaMessages(arenaId, limit);
 
       res.json({
         messages: messages.map((msg) => ({
@@ -87,7 +124,7 @@ export function createArenaMessagesRouter(requireAuth: RequestHandler) {
 
   router.post(
     "/:arenaId/messages/:messageId/report",
-    requireAuth,
+    deps.requireAuth,
     asyncHandler(async (req: AuthRequest, res) => {
       const { messageId } = req.params;
       const { reason } = ReportMessageSchema.parse(req.body);
@@ -97,7 +134,7 @@ export function createArenaMessagesRouter(requireAuth: RequestHandler) {
         return apiError(res, 401, "Unauthorized");
       }
 
-      const report = await arenaMessageService.reportMessage(messageId, userId, reason);
+      const report = await service.reportMessage(messageId, userId, reason);
 
       res.status(201).json({
         id: report.id,
@@ -109,7 +146,7 @@ export function createArenaMessagesRouter(requireAuth: RequestHandler) {
 
   router.delete(
     "/:arenaId/messages/:messageId",
-    requireAuth,
+    deps.requireAuth,
     asyncHandler(async (req: AuthRequest, res) => {
       const { messageId } = req.params;
       const userId = req.wallet;
@@ -127,7 +164,7 @@ export function createArenaMessagesRouter(requireAuth: RequestHandler) {
         return apiError(res, 403, "Forbidden");
       }
 
-      const updated = await arenaMessageService.muteMessage(messageId);
+      await service.muteMessage(messageId);
 
       res.json({ success: true });
     }),
