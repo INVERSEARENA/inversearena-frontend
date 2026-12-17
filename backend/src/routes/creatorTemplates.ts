@@ -35,6 +35,7 @@ const PayloadSchema = z.object({
   asset: z.string().regex(CONTRACT_ID),
   capacity: z.number().int().min(1).max(10_000),
   optionCount: z.union([z.literal(2), z.literal(3)]).optional().default(2),
+  extraLifeEnabled: z.boolean().optional().default(false),
   roundSpeed: z.enum(TEMPLATE_ROUND_SPEEDS),
   roundDurationSeconds: z.number().int().positive(),
   startDeadlineSeconds: z.number().int().positive().optional(),
@@ -58,6 +59,11 @@ const UpdateSchema = z.object({
 const CloneSchema = z.object({ name: NAME });
 
 const ArchiveSchema = z.object({ archived: z.boolean() });
+const VisibilitySchema = z.object({ visibility: z.enum(["private", "public"]) });
+const GalleryQuerySchema = z.object({
+  cursor: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
 
 const ListQuerySchema = z.object({
   includeArchived: z
@@ -74,8 +80,26 @@ export function createCreatorTemplatesRouter(authMiddleware: RequestHandler): Ro
     oracle: env.ORACLE_CONTRACT_ID ?? undefined,
   });
 
+  router.get(
+    "/gallery",
+    asyncHandler(async (req, res) => {
+      const query = GalleryQuerySchema.parse(req.query);
+      res.json(await service.listPublicTemplates(query));
+    }),
+  );
+
+  router.post(
+    "/gallery/:id/clone",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const body = CloneSchema.parse(req.body);
+      const template = await service.clonePublicTemplate(ownerOf(req), idOf(req), body.name);
+      res.status(201).json(template);
+    }),
+  );
+
   function idOf(req: { params: Record<string, string | undefined> }): string {
-    const id = idOf(req);
+    const id = req.params.id;
     if (!id) {
       throw apiError(400, "TEMPLATE_ID_REQUIRED", "A template id is required");
     }
@@ -180,6 +204,15 @@ export function createCreatorTemplatesRouter(authMiddleware: RequestHandler): Ro
       const body = ArchiveSchema.parse(req.body);
       const template = await service.setArchived(ownerOf(req), idOf(req), body.archived);
       res.json(template);
+    }),
+  );
+
+  router.patch(
+    "/:id/visibility",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const body = VisibilitySchema.parse(req.body);
+      res.json(await service.setVisibility(ownerOf(req), idOf(req), body.visibility));
     }),
   );
 

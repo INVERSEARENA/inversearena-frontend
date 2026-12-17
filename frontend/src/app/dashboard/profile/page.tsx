@@ -8,6 +8,8 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { LayoutGrid, History } from "lucide-react";
 import { useProfile, type MyArenasFilter } from "@/features/profile";
+import { ProfileEditModal } from "@/features/profile/components/ProfileEditModal";
+import { useEditableProfile } from "@/features/profile/hooks/useEditableProfile";
 import { useWallet } from "@/features/wallet/hooks/useWallet";
 // Issue #1414 — alias management
 import { AliasManager } from "./AliasManager";
@@ -24,6 +26,8 @@ export default function ProfilePage() {
   const { settings, updateSetting } = useArenaSettings();
   const { address } = useWallet();
   const [arenaFilter, setArenaFilter] = useState<MyArenasFilter>("all");
+  const [isProfileEditorOpen, setProfileEditorOpen] = useState(false);
+  const editable = useEditableProfile();
 
   // Use the unified profile hook
   const {
@@ -69,10 +73,18 @@ export default function ProfilePage() {
 
         <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center gap-6 md:gap-8">
           {/* Avatar Tile */}
-          <div className="w-24 h-24 md:w-32 md:h-32 bg-neon-green flex items-center justify-center shrink-0">
-            <svg className="w-12 h-12 md:w-16 md:h-16 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-            </svg>
+          <div className="w-24 h-24 md:w-32 md:h-32 bg-neon-green flex items-center justify-center shrink-0 overflow-hidden">
+            {editable.profile?.avatarUrl ? (
+              <img
+                src={editable.profile.avatarUrl}
+                alt={`${editable.profile.displayName ?? "Player"} avatar`}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <svg className="w-12 h-12 md:w-16 md:h-16 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+              </svg>
+            )}
           </div>
 
           <div className="flex-1 space-y-4">
@@ -81,7 +93,7 @@ export default function ProfilePage() {
                 <Skeleton className="h-8 w-64" />
               ) : (
                 <h2 className="text-2xl md:text-3xl font-extralight tracking-tighter family-mono uppercase">
-                  AGENT_ID: <span className="text-neon-green">{agentId}</span>
+                  AGENT_ID: <span className="text-neon-green">{editable.profile?.displayName ?? agentId}</span>
                 </h2>
               )}
               {!isLoading && (
@@ -123,19 +135,13 @@ export default function ProfilePage() {
             </div>
           </div>
 
-          {/* #1294 — profile editing isn't wired up yet; render as an
-              explicitly disabled control with a "soon" affordance instead of
-              a live-looking CTA that silently does nothing on click. */}
           <Button
             variant="secondary"
-            disabled
-            aria-disabled="true"
-            title="Profile editing isn't available yet"
-            aria-label="Edit profile — coming soon"
-            className="w-full md:w-auto mt-4 md:mt-0 border-neon-green/50 text-neon-green hover:bg-neon-green/10"
+            onClick={() => setProfileEditorOpen(true)}
+            aria-label="Edit profile"
+            className="w-full md:w-auto mt-4 md:mt-0 border-neon-green/50 text-neon-green hover:bg-neon-green/10 focus-visible:ring-2 focus-visible:ring-neon-green focus-visible:ring-offset-2 focus-visible:ring-offset-black"
           >
             EDIT PROFILE
-            <span className="ml-2 text-[9px] font-bold tracking-widest opacity-70">SOON</span>
           </Button>
         </div>
       </section>
@@ -396,6 +402,12 @@ export default function ProfilePage() {
           </div>
         </div>
       </section>
+
+      <ProfileEditModal
+        isOpen={isProfileEditorOpen}
+        onClose={() => setProfileEditorOpen(false)}
+        onSaved={() => void refetch()}
+      />
     </div>
   );
 }

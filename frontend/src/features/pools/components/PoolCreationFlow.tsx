@@ -69,6 +69,7 @@ interface PoolCreationData {
   roundSpeed: RoundSpeed;
   arenaCapacity: number;
   optionCount: 2 | 3;
+  extraLifeEnabled: boolean;
 }
 
 export function PoolCreationModal({
@@ -84,6 +85,7 @@ export function PoolCreationModal({
   const [roundSpeed, setRoundSpeed] = useState<RoundSpeed>("1M");
   const [arenaCapacity, setArenaCapacity] = useState(50);
   const [optionCount, setOptionCount] = useState<2 | 3>(2);
+  const [extraLifeEnabled, setExtraLifeEnabled] = useState(false);
 
   const [stakeError, setStakeError] = useState<string>("");
   const [capacityError, setCapacityError] = useState<string>("");
@@ -229,6 +231,7 @@ export function PoolCreationModal({
       setRoundSpeed("1M");
       setArenaCapacity(50);
       setOptionCount(2);
+      setExtraLifeEnabled(false);
       setIsDeploying(false);
       setDraftRestored(false);
     }
@@ -251,6 +254,7 @@ export function PoolCreationModal({
       setRoundSpeed(rematchPrefill.roundSpeed);
       setArenaCapacity(rematchPrefill.arenaCapacity);
       setOptionCount(2);
+      setExtraLifeEnabled(false);
       setDraftRestored(false);
       return;
     }
@@ -261,6 +265,7 @@ export function PoolCreationModal({
       setRoundSpeed(draft.roundSpeed);
       setArenaCapacity(draft.arenaCapacity);
       setOptionCount(draft.optionCount);
+      setExtraLifeEnabled(draft.extraLifeEnabled ?? false);
       setDraftRestored(true);
     }
     // rematchPrefill is derived from `rematch`; re-running on its identity is
@@ -277,8 +282,8 @@ export function PoolCreationModal({
       suppressNextDraftSaveRef.current = false;
       return;
     }
-    savePoolDraft({ stakeAmountInput, currency, roundSpeed, arenaCapacity, optionCount });
-  }, [isOpen, stakeAmountInput, currency, roundSpeed, arenaCapacity, optionCount]);
+    savePoolDraft({ stakeAmountInput, currency, roundSpeed, arenaCapacity, optionCount, extraLifeEnabled });
+  }, [isOpen, stakeAmountInput, currency, roundSpeed, arenaCapacity, optionCount, extraLifeEnabled]);
 
   const handleDiscardDraft = () => {
     // Resetting fields below triggers the save effect on the next render;
@@ -290,7 +295,8 @@ export function PoolCreationModal({
     setCurrency("USDC");
     setRoundSpeed("1M");
     setArenaCapacity(50);
-      setOptionCount(2);
+    setOptionCount(2);
+    setExtraLifeEnabled(false);
     setDraftRestored(false);
   };
 
@@ -498,6 +504,10 @@ export function PoolCreationModal({
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-slate-400">The least-selected revealed choice survives. Tied least-used choices all survive; unused choices are ignored.</p>
+                <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-white/10 bg-background-dark p-3 text-sm text-white">
+                  <input type="checkbox" checked={extraLifeEnabled} onChange={(event) => setExtraLifeEnabled(event.target.checked)} className="mt-1 accent-primary" />
+                  <span><strong className="block">One-time extra life</strong><span className="text-xs text-slate-400">Each player can survive their first elimination once. The arena records its use on-chain.</span></span>
+                </label>
               </section>
 
               <section className="bg-[#1e293b] border-3 border-black p-5 shadow-[4px_4px_0px_0px_#000]">
@@ -659,13 +669,14 @@ export function PoolCreationModal({
                 <TemplatePanel
                   isOpen={showTemplates}
                   onClose={() => setShowTemplates(false)}
-                    currentValues={{ stakeAmountInput, currency, roundSpeed, arenaCapacity, optionCount }}
+                    currentValues={{ stakeAmountInput, currency, roundSpeed, arenaCapacity, optionCount, extraLifeEnabled }}
                   onApply={(values: TemplateFormValues) => {
                     setStakeAmountInput(values.stakeAmountInput);
                     setCurrency(values.currency);
                     setRoundSpeed(values.roundSpeed);
                     setArenaCapacity(values.arenaCapacity);
                     setOptionCount(values.optionCount ?? 2);
+                    setExtraLifeEnabled(values.extraLifeEnabled ?? false);
                     setShowTemplates(false);
                   }}
                 />
@@ -679,6 +690,7 @@ export function PoolCreationModal({
                 roundSpeed={roundSpeed}
                 arenaCapacity={arenaCapacity}
                 optionCount={optionCount}
+                extraLifeEnabled={extraLifeEnabled}
                 onEdit={flow.edit}
               />
             )}
@@ -712,6 +724,7 @@ export function PoolCreationModal({
                       { label: "Round Speed", value: roundSpeed },
                       { label: "Capacity", value: arenaCapacity },
               { label: "Choices", value: optionCount },
+              { label: "Extra life", value: extraLifeEnabled ? "One per player" : "Off" },
                       { label: "Network Fee", value: formatFeeDisplay(estimatedFee) },
                       { label: "Network", value: "Soroban Testnet" },
                       ...(rematch
@@ -771,7 +784,7 @@ export function PoolCreationModal({
           flow.sign();
           await runTrackedTransaction({
             kind: "create_pool",
-            actionKey: `create_pool:${currency}:${stakeAmount}:${roundSpeed}:${arenaCapacity}:${optionCount}`,
+            actionKey: `create_pool:${currency}:${stakeAmount}:${roundSpeed}:${arenaCapacity}:${optionCount}:${extraLifeEnabled}`,
             publicKey: address,
             buildTransaction: () =>
               buildCreatePoolTransaction(address, {
@@ -780,6 +793,7 @@ export function PoolCreationModal({
                 roundSpeed,
                 arenaCapacity,
                 optionCount,
+                extraLifeEnabled,
               }),
             signTransaction,
             submitSignedTransaction,
@@ -812,6 +826,7 @@ export function PoolCreationModal({
             roundSpeed,
             arenaCapacity,
             optionCount,
+            extraLifeEnabled,
           });
           setShowTxModal(false);
           onClose();

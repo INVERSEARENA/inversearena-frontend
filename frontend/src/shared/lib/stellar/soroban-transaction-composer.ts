@@ -135,7 +135,7 @@ export function buildCreatePoolCallOperation(
 
   // Encode PoolConfig struct as required by factory contract (#1105)
   // PoolConfig { stake_token, yield_vault, entry_fee, oracle_contract,
-  //              min_players, max_players, round_duration, start_deadline, option_count }
+  //              min_players, max_players, round_duration, start_deadline, option_count, extra_life_enabled }
   const nowSeconds = Math.floor(Date.now() / 1_000);
   const startDeadlineSeconds = params.startDeadlineSeconds ?? 86_400;
   const startDeadline = BigInt(nowSeconds + startDeadlineSeconds);
@@ -149,6 +149,7 @@ export function buildCreatePoolCallOperation(
     round_duration: BigInt(roundSpeedSeconds),
     start_deadline: startDeadline,
     option_count: params.optionCount,
+    extra_life_enabled: params.extraLifeEnabled,
   }, { type: "PoolConfig" });
 
   // Factory.create_pool(host: Address, config: PoolConfig, metadata_hash: BytesN<32>)

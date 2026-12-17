@@ -194,6 +194,14 @@ impl ArenaEvents {
         );
     }
 
+    /// A player's one-time extra life prevented elimination in this round.
+    pub fn extra_life_used(env: &Env, player: &Address, round: u32) {
+        env.events().publish(
+            (ns(env), symbol_short!("extralife"), player.clone()),
+            (EVENT_SCHEMA_VERSION, round),
+        );
+    }
+
     pub fn transition_initiated(env: &Env, round: u32, initiator: TransitionInitiator, starting: bool) {
         env.events().publish(
             (ns(env), symbol_short!("trans"), round),

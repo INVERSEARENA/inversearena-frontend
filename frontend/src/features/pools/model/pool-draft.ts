@@ -20,6 +20,7 @@ export interface PoolDraftFields {
   roundSpeed: RoundSpeed;
   arenaCapacity: number;
   optionCount?: 2 | 3;
+  extraLifeEnabled?: boolean;
 }
 
 export function savePoolDraft(fields: PoolDraftFields): void {
@@ -30,6 +31,7 @@ export function savePoolDraft(fields: PoolDraftFields): void {
     roundSpeed: fields.roundSpeed,
     arenaCapacity: fields.arenaCapacity,
     optionCount: fields.optionCount ?? 2,
+    extraLifeEnabled: fields.extraLifeEnabled ?? false,
     savedAt: Date.now(),
   };
   localStorageManager.setItem(StorageKey.ARENA_POOL_DRAFT, draft);

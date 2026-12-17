@@ -6,6 +6,8 @@ interface ReferralStats {
   activeReferrals: number;
   qualifiedReferrals: number;
   paidReferrals: number;
+  submittedReferrals: number;
+  failedReferrals: number;
   totalEarnings: number;
   pendingRewards: number;
 }
@@ -13,12 +15,14 @@ interface ReferralStats {
 interface Referral {
   id: string;
   referee: string;
-  state: "pending" | "qualified" | "paid" | "revoked";
+  state: "pending" | "qualified" | "submitted" | "paid" | "failed" | "revoked";
   arenaCount: number;
   totalStake: number;
   rewardAmount: number | null;
   qualifiedAt: string | null;
   paidAt: string | null;
+  payoutTxHash?: string | null;
+  failureReason?: string | null;
 }
 
 interface DashboardData {
@@ -106,6 +110,10 @@ export function ReferralDashboard() {
           <div className="stat-value">{stats.paidReferrals}</div>
         </div>
         <div className="stat">
+          <div className="stat-label">Payout queued</div>
+          <div className="stat-value">{stats.submittedReferrals}</div>
+        </div>
+        <div className="stat">
           <div className="stat-label">Total Earnings</div>
           <div className="stat-value">${stats.totalEarnings.toFixed(2)}</div>
         </div>
@@ -130,7 +138,7 @@ export function ReferralDashboard() {
                 <th>Stake</th>
                 <th>Reward</th>
                 <th>Qualified</th>
-                <th>Paid</th>
+                <th>Payout</th>
               </tr>
             </thead>
             <tbody>
@@ -152,11 +160,7 @@ export function ReferralDashboard() {
                       ? new Date(referral.qualifiedAt).toLocaleDateString()
                       : "-"}
                   </td>
-                  <td>
-                    {referral.paidAt
-                      ? new Date(referral.paidAt).toLocaleDateString()
-                      : "-"}
-                  </td>
+                  <td>{referral.paidAt ? new Date(referral.paidAt).toLocaleDateString() : referral.failureReason ? "Retry queued" : referral.state === "submitted" ? "Awaiting settlement" : "-"}</td>
                 </tr>
               ))}
             </tbody>

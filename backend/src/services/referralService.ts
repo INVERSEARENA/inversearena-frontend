@@ -1,5 +1,25 @@
 import { PrismaClient } from "@prisma/client";
 import { randomBytes } from "crypto";
+import type { PaymentService } from "./paymentService";
+import type { TransactionRepository } from "../repositories/transactionRepository";
+
+const STAKE_DECIMALS = 7;
+const STAKE_SCALE = 10n ** BigInt(STAKE_DECIMALS);
+
+function toBaseUnits(value: number): bigint {
+  if (!Number.isFinite(value) || value < 0) throw new Error("Stake amount is invalid");
+  const fixed = value.toFixed(STAKE_DECIMALS);
+  const [whole, fraction = ""] = fixed.split(".");
+  return BigInt(whole) * STAKE_SCALE + BigInt(fraction.padEnd(STAKE_DECIMALS, "0"));
+}
+
+function fromBaseUnits(value: string): string {
+  if (!/^\d+$/.test(value)) throw new Error("Referral reward amount is invalid");
+  const units = BigInt(value);
+  const whole = units / STAKE_SCALE;
+  const fraction = (units % STAKE_SCALE).toString().padStart(STAKE_DECIMALS, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole.toString();
+}
 
 const QUALIFICATION_THRESHOLD = {
   minArenaCount: 3,
@@ -9,7 +29,12 @@ const QUALIFICATION_THRESHOLD = {
 const ATTRIBUTION_WINDOW_HOURS = 30 * 24; // 30 days
 
 export class ReferralService {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly rewardBps = 500,
+    private readonly paymentService?: Pick<PaymentService, "createPayoutTransaction">,
+    private readonly transactions?: TransactionRepository,
+  ) {}
 
   /**
    * Generate a new referral code for a player
@@ -113,6 +138,26 @@ export class ReferralService {
       return;
     }
 
+    const referee = await this.prisma.user.findUnique({ where: { id: refereeId }, select: { walletAddress: true } });
+    if (referee) {
+      const sybilFlag = await this.prisma.sybilFlag.findFirst({
+        where: {
+          walletAddress: referee.walletAddress,
+          OR: [{ reviewedAt: null }, { reviewDecision: "confirmed" }],
+        },
+        select: { riskScore: true, reviewDecision: true },
+      });
+      if (sybilFlag) {
+        await this.prisma.referralReward.updateMany({
+          where: { refereeId, state: "pending" },
+          data: sybilFlag.reviewDecision === "confirmed"
+            ? { sybilRiskScore: sybilFlag.riskScore, state: "revoked", revokeReason: "confirmed_sybil_activity" }
+            : { sybilRiskScore: sybilFlag.riskScore },
+        });
+        return;
+      }
+    }
+
     // Count unique arenas where referee participated (has elimination log)
     const arenaIds = await this.prisma.eliminationLog.findMany({
       where: { userId: refereeId },
@@ -135,12 +180,14 @@ export class ReferralService {
 
     const arenaCount = rounds.length;
     const totalStake = stakeData._sum.stakeAmount || 0;
+    const totalStakeUnits = toBaseUnits(totalStake);
 
     if (
       arenaCount >= QUALIFICATION_THRESHOLD.minArenaCount &&
-      totalStake >= QUALIFICATION_THRESHOLD.minStakeUsd
+      totalStakeUnits >= BigInt(QUALIFICATION_THRESHOLD.minStakeUsd) * STAKE_SCALE
     ) {
-      // Update all pending rewards to qualified
+      const rewardUnits = (totalStakeUnits * BigInt(this.rewardBps)) / 10_000n;
+      if (rewardUnits <= 0n) return;
       await this.prisma.referralReward.updateMany({
         where: {
           refereeId,
@@ -151,7 +198,9 @@ export class ReferralService {
           arenaCount,
           totalStake,
           qualifiedAt: new Date(),
-          rewardAmount: totalStake * 0.05, // 5% of stake as reward (configurable)
+          rewardAmount: Number(rewardUnits) / Number(STAKE_SCALE),
+          rewardAmountBaseUnits: rewardUnits.toString(),
+          rewardBps: this.rewardBps,
         },
       });
     }
@@ -185,11 +234,13 @@ export class ReferralService {
       activeReferrals: rewards.filter((r) => r.state === "pending").length,
       qualifiedReferrals: rewards.filter((r) => r.state === "qualified").length,
       paidReferrals: rewards.filter((r) => r.state === "paid").length,
+      submittedReferrals: rewards.filter((r) => r.state === "submitted").length,
+      failedReferrals: rewards.filter((r) => r.state === "failed").length,
       totalEarnings: rewards
         .filter((r) => r.state === "paid")
         .reduce((sum, r) => sum + (r.rewardAmount || 0), 0),
       pendingRewards: rewards
-        .filter((r) => r.state === "qualified")
+        .filter((r) => r.state === "qualified" || r.state === "submitted" || r.state === "failed")
         .reduce((sum, r) => sum + (r.rewardAmount || 0), 0),
     };
 
@@ -204,6 +255,8 @@ export class ReferralService {
         rewardAmount: r.rewardAmount,
         qualifiedAt: r.qualifiedAt,
         paidAt: r.paidAt,
+        payoutTxHash: r.payoutTxHash,
+        failureReason: r.failureReason,
       })),
       stats,
     };
@@ -217,6 +270,91 @@ export class ReferralService {
       where: { id: { in: rewardIds }, state: "qualified" },
       data: { state: "paid", paidAt: new Date() },
     });
+  }
+
+  /** Build referral payments in the same durable transaction queue as arena payouts. */
+  async settleQualified(limit = 25): Promise<{ queued: number; failed: number }> {
+    if (!this.paymentService) throw new Error("Referral payout pipeline is unavailable");
+    const rewards = await this.prisma.referralReward.findMany({
+      where: {
+        state: { in: ["qualified", "failed"] },
+        payoutTransactionId: null,
+        OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: new Date() } }],
+      },
+      include: { referralCode: { include: { referrer: { select: { walletAddress: true } } } } },
+      orderBy: { qualifiedAt: "asc" },
+      take: Math.min(Math.max(limit, 1), 100),
+    });
+    let queued = 0;
+    let failed = 0;
+    for (const reward of rewards) {
+      try {
+        const amount = fromBaseUnits(reward.rewardAmountBaseUnits ?? "");
+        const result = await this.paymentService.createPayoutTransaction({
+          payoutId: `referral:${reward.id}`,
+          payoutType: "referral",
+          referralRewardId: reward.id,
+          destinationAccount: reward.referralCode.referrer.walletAddress,
+          amount,
+          asset: "USDC",
+          idempotencyKey: reward.idempotencyKey,
+        }, "referral-settlement");
+        await this.prisma.referralReward.update({
+          where: { id: reward.id },
+          data: {
+            state: "submitted",
+            payoutTransactionId: result.transaction.id,
+            submittedAt: new Date(),
+            attempts: { increment: 1 },
+            failureReason: null,
+            nextAttemptAt: null,
+          },
+        });
+        queued += 1;
+      } catch (error) {
+        const attempts = reward.attempts + 1;
+        await this.prisma.referralReward.update({
+          where: { id: reward.id },
+          data: {
+            state: "failed",
+            attempts,
+            failureReason: error instanceof Error ? error.message.slice(0, 500) : "Payout creation failed",
+            nextAttemptAt: new Date(Date.now() + Math.min(60 * 60_000, 30_000 * 2 ** Math.min(attempts, 7))),
+          },
+        });
+        failed += 1;
+      }
+    }
+    return { queued, failed };
+  }
+
+  async reconcileSubmittedPayouts(): Promise<void> {
+    if (!this.transactions) return;
+    const rewards = await this.prisma.referralReward.findMany({
+      where: { state: "submitted", payoutTransactionId: { not: null } },
+      select: { id: true, payoutTransactionId: true },
+      take: 100,
+    });
+    for (const reward of rewards) {
+      if (!reward.payoutTransactionId) continue;
+      const transaction = await this.transactions.findById(reward.payoutTransactionId);
+      if (transaction?.status === "confirmed") {
+        await this.prisma.referralReward.updateMany({
+          where: { id: reward.id, state: "submitted" },
+          data: { state: "paid", paidAt: transaction.confirmedAt ?? new Date(), payoutTxHash: transaction.txHash ?? null },
+        });
+      } else if (transaction && ["failed", "dead"].includes(transaction.status)) {
+        await this.prisma.referralReward.updateMany({
+          where: { id: reward.id, state: "submitted" },
+          data: {
+            state: "failed",
+            failureReason: transaction.errorMessage ?? "Referral payout transaction failed",
+            nextAttemptAt: new Date(Date.now() + 60_000),
+            payoutTransactionId: null,
+          },
+        });
+      }
+    }
   }
 
   /**

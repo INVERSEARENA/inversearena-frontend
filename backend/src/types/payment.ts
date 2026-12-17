@@ -59,8 +59,11 @@ export interface PayoutBreakdown {
 
 export interface CreatePayoutRequest {
   payoutId: string;
+  payoutType?: "arena" | "referral";
   /** Arena contract id the payout is for (#1632). */
-  arenaId: string;
+  arenaId?: string;
+  /** Stable database id of the qualified referral reward for its payout. */
+  referralRewardId?: string;
   destinationAccount: string;
   amount: string;
   asset: "XLM" | "USDC";

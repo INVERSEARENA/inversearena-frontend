@@ -4,6 +4,7 @@ import { z } from "zod";
 import { UserModel } from "../db/models/user.model";
 import { apiError } from "../utils/apiError";
 import { PlayerActivityService } from "../services/playerActivityService";
+import { getUserProfileSummary, ProfileNotFoundError } from "../services/userProfileService";
 import { logger } from "../utils/logger";
 
 const ActivityQuerySchema = z.object({

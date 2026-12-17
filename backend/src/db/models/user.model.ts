@@ -15,9 +15,27 @@ export interface UserPrivacySettings {
   hideFromSearch: boolean;
 }
 
+export interface ProfileNameHistoryEntry {
+  name: string;
+  nameKey: string;
+  setAt: string;
+  retiredAt: string | null;
+}
+
+export interface UserAvatar {
+  contentType: "image/jpeg" | "image/png";
+  data: string;
+  width: number;
+  height: number;
+  updatedAt: string;
+}
+
 export interface UserDocument extends Document {
   walletAddress: string;
   displayName?: string;
+  bio?: string;
+  avatar?: UserAvatar;
+  profileNameHistory: ProfileNameHistoryEntry[];
   /** Rotation history of public aliases. Wallet address is never stored here. */
   aliasHistory: AliasHistoryEntry[];
   /**
@@ -43,10 +61,34 @@ const AliasHistoryEntrySchema = new Schema<AliasHistoryEntry>(
   { _id: false },
 );
 
+const ProfileNameHistoryEntrySchema = new Schema<ProfileNameHistoryEntry>(
+  {
+    name:      { type: String, required: true },
+    nameKey:   { type: String, required: true },
+    setAt:     { type: String, required: true },
+    retiredAt: { type: String, default: null },
+  },
+  { _id: false },
+);
+
+const UserAvatarSchema = new Schema<UserAvatar>(
+  {
+    contentType: { type: String, enum: ["image/jpeg", "image/png"], required: true },
+    data:        { type: String, required: true },
+    width:       { type: Number, required: true },
+    height:      { type: Number, required: true },
+    updatedAt:   { type: String, required: true },
+  },
+  { _id: false },
+);
+
 const UserSchema = new Schema<UserDocument>(
   {
     walletAddress: { type: String, required: true, unique: true },
     displayName:   { type: String, default: undefined },
+    bio:           { type: String, default: undefined },
+    avatar:        { type: UserAvatarSchema, default: undefined },
+    profileNameHistory: { type: [ProfileNameHistoryEntrySchema], default: [] },
     aliasHistory:  { type: [AliasHistoryEntrySchema], default: [] },
     watchedArenaIds: { type: [String], default: [] },
     privacySettings: {
@@ -66,5 +108,6 @@ UserSchema.index(
   { "aliasHistory.alias": 1 },
   { sparse: true, collation: { locale: "en", strength: 2 } },
 );
+UserSchema.index({ "profileNameHistory.nameKey": 1 });
 
 export const UserModel = model<UserDocument>("User", UserSchema);

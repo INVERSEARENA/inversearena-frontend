@@ -95,6 +95,10 @@ pub(crate) enum DataKey {
     InterRoundTimeout,
     /// Cumulative paused seconds applied to the current round deadlines.
     PausedDeadlineSeconds,
+    /// Optional arena rule allowing each player one automatic save from elimination.
+    ExtraLifeEnabled,
+    /// Whether this player has already used the arena's one-time extra life.
+    ExtraLifeUsed(Address),
 }
 
 pub struct ArenaRepository<'a> {
@@ -586,6 +590,31 @@ impl ArenaStorage {
     pub fn load_option_count(env: &Env) -> u32 {
         Self::extend_persistent_ttl_if_exists(env, &DataKey::OptionCount);
         env.storage().persistent().get(&DataKey::OptionCount).unwrap_or(2)
+    }
+
+    pub fn save_extra_life_enabled(env: &Env, enabled: bool) {
+        env.storage().persistent().set(&DataKey::ExtraLifeEnabled, &enabled);
+        Self::extend_persistent_ttl(env, &DataKey::ExtraLifeEnabled);
+    }
+
+    pub fn load_extra_life_enabled(env: &Env) -> bool {
+        let key = DataKey::ExtraLifeEnabled;
+        let enabled = env.storage().persistent().get(&key).unwrap_or(false);
+        Self::extend_persistent_ttl_if_exists(env, &key);
+        enabled
+    }
+
+    pub fn load_extra_life_used(env: &Env, player: &Address) -> bool {
+        let key = DataKey::ExtraLifeUsed(player.clone());
+        let used = env.storage().persistent().get(&key).unwrap_or(false);
+        if used { Self::extend_persistent_ttl(env, &key); }
+        used
+    }
+
+    pub fn save_extra_life_used(env: &Env, player: &Address) {
+        let key = DataKey::ExtraLifeUsed(player.clone());
+        env.storage().persistent().set(&key, &true);
+        Self::extend_persistent_ttl(env, &key);
     }
 
     fn extend_persistent_ttl_if_exists<K>(env: &Env, key: &K)

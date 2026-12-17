@@ -9,6 +9,7 @@ interface PoolCreationReviewStepProps {
   roundSpeed: RoundSpeed;
   arenaCapacity: number;
   optionCount: 2 | 3;
+  extraLifeEnabled: boolean;
   onEdit: () => void;
 }
 
@@ -18,6 +19,7 @@ export function PoolCreationReviewStep({
   roundSpeed,
   arenaCapacity,
   optionCount,
+  extraLifeEnabled,
   onEdit,
 }: PoolCreationReviewStepProps) {
   return (
@@ -28,6 +30,7 @@ export function PoolCreationReviewStep({
         <div><dt className="text-slate-400">Round speed</dt><dd className="font-bold">{roundSpeed}</dd></div>
         <div><dt className="text-slate-400">Seats</dt><dd className="font-bold">{arenaCapacity}</dd></div>
         <div><dt className="text-slate-400">Choices</dt><dd className="font-bold">{optionCount}</dd></div>
+        <div><dt className="text-slate-400">Extra life</dt><dd className="font-bold">{extraLifeEnabled ? "One per player" : "Off"}</dd></div>
       </dl>
       <button type="button" onClick={onEdit} className="mt-4 font-bold underline">Edit setup</button>
     </section>
