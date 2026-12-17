@@ -657,6 +657,7 @@ model PlayerRating {
   @@map("player_ratings")
 }
 
+// Clan membership records (#1725)
 model ClanMember {
   id        String   @id @default(uuid())
   clanId    String   @map("clan_id")
@@ -855,4 +856,20 @@ model PlayerSpendEntry {
   @@index([userId, asset, createdAt])
   @@index([userId, createdAt])
   @@map("player_spend_entries")
+}
+
+// Fee-sponsorship audit trail (#1883). Redis holds the live tokens; this row is
+// the durable record, and rejects a repeated consume after a Redis failover.
+model FeeSponsorshipAudit {
+  tokenId         String    @id @map("token_id")
+  winnerId        String    @map("winner_id")
+  transactionType String    @map("transaction_type") // payout | join | commit | reveal
+  transactionId   String?   @map("transaction_id") // payout id, or arena id for gameplay transactions
+  status          String    @default("PENDING") // PENDING | CONSUMED | EXPIRED
+  issuedAt        DateTime  @map("issued_at")
+  expiresAt       DateTime  @map("expires_at")
+  consumedAt      DateTime? @map("consumed_at")
+
+  @@index([winnerId, transactionType, transactionId])
+  @@map("fee_sponsorship_audit")
 }

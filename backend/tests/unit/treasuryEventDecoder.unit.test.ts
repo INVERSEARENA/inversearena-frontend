@@ -1,4 +1,4 @@
-import { Keypair, nativeToScVal, xdr } from '@stellar/stellar-sdk';
+import { Asset, Keypair, nativeToScVal, Networks, xdr } from '@stellar/stellar-sdk';
 import { toTreasuryEvent } from '../../src/domain/treasuryEventDecoder';
 
 const WINNER = Keypair.random().publicKey();
@@ -58,6 +58,54 @@ describe('toTreasuryEvent', () => {
       expect(event.admin).toBe(ADMIN);
       expect(event.feeBps).toBe(250);
     }
+  });
+
+  describe('fee router flush outcomes (#1884)', () => {
+    const TOKEN = Asset.native().contractId(Networks.TESTNET);
+    const topic = (name: string) => [nativeToScVal(name, { type: 'symbol' })];
+    const payload = (...amounts: bigint[]) =>
+      xdr.ScVal.scvVec([
+        nativeToScVal(TOKEN, { type: 'address' }),
+        ...amounts.map((amount) => nativeToScVal(amount, { type: 'i128' })),
+      ]);
+
+    it('decodes FEE_FLSH as a payout split', () => {
+      const event = toTreasuryEvent(
+        rawEvent({ topic: topic('FEE_FLSH'), value: payload(1_000_001n, 333_300n, 200_000n, 100_000n, 366_701n) }),
+      );
+      expect(event).toMatchObject({
+        topic: 'FEE_FLSH',
+        token: TOKEN,
+        totalAtomic: 1_000_001n,
+        stakingAmountAtomic: 333_300n,
+        reserveAmountAtomic: 200_000n,
+        jackpotAmountAtomic: 100_000n,
+        treasuryAmountAtomic: 366_701n,
+      });
+    });
+
+    it('decodes a FEE_FLSH emitted before the reserve and jackpot shares existed', () => {
+      const event = toTreasuryEvent(rawEvent({ topic: topic('FEE_FLSH'), value: payload(1_000_001n, 333_300n, 666_701n) }));
+      expect(event).toMatchObject({
+        topic: 'FEE_FLSH',
+        stakingAmountAtomic: 333_300n,
+        reserveAmountAtomic: 0n,
+        jackpotAmountAtomic: 0n,
+        treasuryAmountAtomic: 666_701n,
+      });
+    });
+
+    it('decodes FEE_DEFR as a balance still held by the router', () => {
+      const event = toTreasuryEvent(rawEvent({ topic: topic('FEE_DEFR'), value: payload(2_000_000n) }));
+      expect(event).toMatchObject({ topic: 'FEE_DEFR', token: TOKEN, deferredAmountAtomic: 2_000_000n });
+    });
+
+    it.each([
+      ['FEE_FLSH', payload(1n)],
+      ['FEE_DEFR', nativeToScVal(1n, { type: 'i128' })],
+    ])('marks a malformed %s as unknown', (name, value) => {
+      expect(toTreasuryEvent(rawEvent({ topic: topic(name), value }))).toMatchObject({ topic: 'unknown', rawTopic: name });
+    });
   });
 
   it('marks a topic outside the treasury-relevant set as unknown, not an error', () => {

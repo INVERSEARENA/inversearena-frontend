@@ -197,6 +197,17 @@ Replace `init`, argument names, and types with your contract’s actual interfac
 3. Run init calls per contract.
 4. Register addresses in the frontend env (next section).
 
+### Idle strategy
+
+`idle-strategy` is bound to one vault (an `rwa-adapter`) and one token. Deploy the adapter first, then:
+
+```bash
+cargo build -p idle-strategy --target wasm32v1-none --release
+./scripts/deploy-idle-strategy.sh --vault <ADAPTER_ID> --token <STAKE_TOKEN_ID> --source deployer --network testnet
+```
+
+The constructor records the deployer as admin in the deployment transaction, and `initialize` rejects anyone else, so an observer cannot initialize the instance first. The script checks that the adapter uses the same token, reads the binding back, and records it under `contracts.idle_strategy.binding` in `deployment-manifest.json`.
+
 ### Factory-created arenas
 
 `factory.create_pool(...)` now performs the arena bootstrap needed for a usable pool in one transaction:

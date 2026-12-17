@@ -14,6 +14,14 @@ export interface ContractEntry {
   wasmHash: string;
   abiVersion: string;
   methods: string[];
+  /** Addresses fixed at initialization. Required for `idle_strategy` (#1882). */
+  binding?: StrategyBinding;
+}
+
+export interface StrategyBinding {
+  admin: string;
+  vault: string;
+  token: string;
 }
 
 export interface ContractDeploymentManifest {
@@ -45,6 +53,7 @@ export const NETWORK_PASSPHRASES: Record<string, string> = {
 };
 
 export const CONTRACT_ID_REGEX = /^C[A-Z2-7]{55}$/;
+export const ACCOUNT_OR_CONTRACT_ID_REGEX = /^[CG][A-Z2-7]{55}$/;
 export const WASM_HASH_REGEX = /^[0-9a-fA-F]{64}$/;
 
 export function validateManifest(data: unknown): ManifestValidationResult {
@@ -106,6 +115,24 @@ export function validateManifest(data: unknown): ManifestValidationResult {
     }
   }
 
+  // Optional contract, but once listed its vault binding must be on record.
+  const strategy = m.contracts.idle_strategy;
+  if (strategy) {
+    if (!CONTRACT_ID_REGEX.test(strategy.id ?? "")) {
+      errors.push(`Contract 'idle_strategy' has invalid contract ID: '${strategy.id}'`);
+    }
+    const { admin, vault, token } = strategy.binding ?? {};
+    if (!ACCOUNT_OR_CONTRACT_ID_REGEX.test(admin ?? "")) {
+      errors.push(`Contract 'idle_strategy' has invalid binding.admin: '${admin}'`);
+    }
+    if (!CONTRACT_ID_REGEX.test(vault ?? "")) {
+      errors.push(`Contract 'idle_strategy' has invalid binding.vault: '${vault}'`);
+    }
+    if (!CONTRACT_ID_REGEX.test(token ?? "")) {
+      errors.push(`Contract 'idle_strategy' has invalid binding.token: '${token}'`);
+    }
+  }
+
   return {
     valid: errors.length === 0,
     errors,
@@ -116,7 +143,7 @@ export function validateManifest(data: unknown): ManifestValidationResult {
 export function generateManifest(params: {
   network: "testnet" | "mainnet" | "standalone";
   rpcUrl: string;
-  contracts: Record<string, { id: string; wasmHash: string; abiVersion?: string; methods?: string[] }>;
+  contracts: Record<string, { id: string; wasmHash: string; abiVersion?: string; methods?: string[]; binding?: StrategyBinding }>;
   gitCommit?: string;
 }): ContractDeploymentManifest {
   const passphrase = NETWORK_PASSPHRASES[params.network];
@@ -138,6 +165,7 @@ export function generateManifest(params: {
       wasmHash: entry.wasmHash.toLowerCase(),
       abiVersion: entry.abiVersion || "1.0.0",
       methods: entry.methods || defaultMethods[name] || ["init"],
+      ...(entry.binding && { binding: entry.binding }),
     };
   }
 

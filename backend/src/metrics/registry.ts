@@ -43,6 +43,7 @@ export const ALLOWED_PREFIXES = [
   "active_stake_",
   "ttl_keeper_",
   "cache_",
+  "webhook_",
 ] as const;
 
 /**
@@ -58,10 +59,11 @@ export const ALLOWED_LABEL_NAMES = new Set([
   "consumer",
   "contract",
   "datastore",
-  "error_type",
+  "discrepancy_type", // DiscrepancyType (#1511)
+  "error_type", // timeout | rpc_error (#1830)
   "event",
   "field",
-  "from_provider",
+  "from_provider", // configured Soroban RPC endpoints (#1830)
   "from_state",
   "job_type",
   "key",

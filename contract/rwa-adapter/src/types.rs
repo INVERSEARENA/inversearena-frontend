@@ -100,4 +100,7 @@ pub enum RwaError {
     StrategyDepositMismatch = 19,
     /// The stake token delivers less than the amount transferred (#1888).
     FeeOnTransferToken = 20,
+    /// The strategy reports a different vault or token than this adapter's, so
+    /// it would reject deposits or distort share pricing (#1882).
+    StrategyBindingMismatch = 17,
 }

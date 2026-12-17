@@ -35,6 +35,7 @@ const CONTRACTS = [
   ["arena", "arena.wasm"],
   ["factory", "factory.wasm"],
   ["fee_router", "inverse_fee_router.wasm"],
+  ["idle_strategy", "idle_strategy.wasm"],
   ["oracle", "oracle.wasm"],
   ["payout", "payout.wasm"],
   ["reserve", "reserve.wasm"],

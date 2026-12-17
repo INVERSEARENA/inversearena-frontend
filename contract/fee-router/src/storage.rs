@@ -7,6 +7,7 @@ pub(crate) const PERSISTENT_TTL_EXTEND_TO: u32 = 6_307_200;
 
 // ─── Storage keys ─────────────────────────────────────────────────────────────
 #[contracttype]
+#[derive(Clone)]
 pub enum DataKey {
     /// Protocol admin address.
     Admin,

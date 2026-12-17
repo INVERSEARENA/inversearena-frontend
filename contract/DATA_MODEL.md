@@ -17,6 +17,7 @@ Contracts in this workspace:
 - `payout`
 - `rwa-adapter`
 - `fee-router`
+- `idle-strategy`
 - `staking`
 
 ## Workspace Summary
@@ -28,6 +29,7 @@ Contracts in this workspace:
 | `payout` | `DataKey` persistent keys plus `Outflow` temporary keys | Persistent keys extend on every read/write; outflows use a two-day temporary TTL |
 | `rwa-adapter` | `DataKey` and symbol persistent keys plus `ShareSupply` / `FACTORY` instance keys | All keys extend on read/write, including `withdraw_all` positions, basis and shares |
 | `fee-router` | `DataKey` persistent keys | All keys extend on read/write through `RouterStorage` |
+| `idle-strategy` | Symbol instance keys | Instance TTL extends on initialize and on every access to the binding |
 | `staking` | Symbol and `DataKey` persistent keys | All keys extend on read/write; `renew_storage` and `storage_inventory` expose bounded keeper support |
 
 ## Storage Key and TTL Matrix
@@ -136,6 +138,14 @@ Source: `contract/fee-router/src/storage.rs`.
 | fee-router | `DataKey::Admin`, `DataKey::PendingAdmin`, `DataKey::StakingContract`, `DataKey::Treasury` | persistent | 518,400 | 6,307,200 | read/write via `RouterStorage` | Admin and routing configuration |
 | fee-router | `DataKey::StakingShareBps`, `DataKey::PendingShareChange`, `DataKey::Balance(Address)` | persistent | 518,400 | 6,307,200 | read/write via `RouterStorage` | Split config and accumulated fees |
 | fee-router | `DataKey::StorageVersion`, `DataKey::Paused`, `DataKey::PendingUpgrade` | persistent | 518,400 | 6,307,200 | read/write via `RouterStorage` | Lifecycle state (#1887). All optional: absent means layout 1, not paused, no upgrade pending |
+
+### Idle strategy
+
+Source: `contract/idle-strategy/src/lib.rs`.
+
+| Contract | Key or variant | Storage domain | Threshold | Extend-to | Bump trigger | Notes |
+| --- | --- | --- | ---: | ---: | --- | --- |
+| idle-strategy | symbol keys `admin`, `vault`, `token`, `st_ver` | instance | 518,400 | 6,307,200 | `initialize` and every read of the binding | `admin` is set by the constructor; `vault` and `token` are written once and never change (#1882) |
 
 ### Staking
 

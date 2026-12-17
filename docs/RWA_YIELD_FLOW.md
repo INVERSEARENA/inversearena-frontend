@@ -207,8 +207,8 @@ Arena settle
 `flush` is callable by anyone:
 
 1. **Dust guard** — if the accumulated balance for `token` is below `MIN_FLUSH_AMOUNT` (1 000 000 base units ≈ 0.1 token at 7 decimals), the call returns `BelowMinFlushAmount` and the balance is preserved. This prevents dust-flush griefing.
-2. **Staking-token routing** — only when `staking_share_bps > 0` does the staking share go to `distribute_rewards`. All other fee tokens route entirely to the treasury.
-3. **Zero-shares deferral** — if the staking pool holds zero shares (nobody staked yet), the call returns `StakingPoolEmpty` without consuming the balance. Once stakers exist the next `flush` call succeeds normally.
+2. **Staking-token routing** — a staking share is paid only when `token` is the registered staking contract's `token()` and `staking_share_bps > 0`. For every other fee token the stakers' share goes to the treasury.
+3. **Zero-shares deferral** — if the staking pool holds zero shares (nobody staked yet), the call succeeds, emits `FEE_DEFR` and keeps the full balance (every other share included) accrued in the router. Once a staker exists the next `flush` splits it normally. See `contract/EVENTS.md` for the indexer contract.
 
 ### 9.4 Governance
 
@@ -248,7 +248,7 @@ Routers deployed before these entrypoints existed cannot gain them. Flush and re
 |---|---|---|
 | `INIT` | `initialize()` | `(admin, staking_contract, treasury, staking_share_bps)` |
 | `FEE_IN` | `receive_fees()` | `(sender, token, amount)` |
-| `FEE_FLSH` | `flush()` | `(token, total, staking_amount, treasury_amount)` |
+| `FEE_FLSH` | `flush()` | `(token, total, staking_amount, reserve_amount, jackpot_amount, treasury_amount)` |
 | `FEE_DEFR` | `flush()` (pool empty) | `(token, deferred_amount)` |
 | `SHPR_PRO` | `propose_staking_share()` | `(new_bps, execute_after)` |
 | `SHPR_SET` | `commit_staking_share()` | `(new_bps)` |

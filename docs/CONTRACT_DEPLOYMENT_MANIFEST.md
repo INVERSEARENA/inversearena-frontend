@@ -21,7 +21,14 @@ This repository uses local contract deployment manifests (`contract/deployment-m
     },
     "factory": { ... },
     "payout": { ... },
-    "staking": { ... }
+    "staking": { ... },
+    "idle_strategy": {
+      "id": "CE...",
+      "wasmHash": "...",
+      "abiVersion": "1.0.0",
+      "methods": ["initialize", "deposit", "withdraw", "total_assets"],
+      "binding": { "admin": "G...", "vault": "CF...", "token": "CG..." }
+    }
   }
 }
 ```
@@ -39,3 +46,4 @@ Validation ensures:
 - Contract IDs conform to Stellar StrKey format (`C...`).
 - WASM hashes match 64-character SHA-256 hex format.
 - All core contracts (`arena`, `factory`, `payout`, `staking`) are present and typed.
+- If `idle_strategy` is listed, its `binding` (admin, vault, token) is recorded. `contract/scripts/deploy-idle-strategy.sh` writes it after reading the binding back from the chain.

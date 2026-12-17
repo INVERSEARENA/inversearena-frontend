@@ -47,6 +47,9 @@ pub trait StakingInterface {
 
     /// Returns the current total shares outstanding in the staking pool.
     fn total_shares(env: Env) -> i128;
+
+    /// Returns the token staked in, and distributed by, the staking contract.
+    fn token(env: Env) -> Address;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -243,24 +246,28 @@ impl FeeRouterContract {
     ///
     /// ## Split logic
     ///
-    /// 1. If the accumulated balance is below `MIN_FLUSH_AMOUNT`, return
-    ///    `BelowMinFlushAmount` (deferred, not reverted — the balance is
-    ///    preserved).
-    /// 2. Only the *staking token* (the token configured in the staking
-    ///    contract) is routed to `staking.distribute_rewards`.  Any other fee
-    ///    token goes entirely to the treasury.
-    /// 3. If the staking pool holds zero shares, the staking portion is
-    ///    accumulated into the treasury transfer (deferred, not lost) and
-    ///    `StakingPoolEmpty` is returned.  This makes `flush` idempotent: the
-    ///    caller can retry after the first staker deposits.
+    /// 1. If the accumulated balance is below `MIN_FLUSH_AMOUNT`, the call
+    ///    fails with `BelowMinFlushAmount` and the balance is preserved.
+    /// 2. Only the *staking token* (`token()` of the currently registered
+    ///    staking contract) is split with stakers. The stakers' share of any
+    ///    other fee token goes to the treasury instead.
+    /// 3. If the staking pool holds zero shares, nothing moves: the full
+    ///    balance stays accrued in the router, `FEE_DEFR` is emitted and the
+    ///    call succeeds. A later `flush` splits the whole balance once a staker
+    ///    has deposited. The other shares are held back too, because paying them
+    ///    early would re-split the stakers' share on every repeated call.
+    /// 4. The reserve and jackpot shares (#1901, #1903) apply to every token;
+    ///    the treasury receives whatever the other shares leave.
+    ///
+    /// With `staking_share_bps == 0` the staking contract is not called, so a broken staking contract can never
+    /// trap fees that stakers have no claim to.
     ///
     /// ## Events
     ///
-    /// On a successful full flush:
-    /// * `FEE_FLUSH` — `(token, total, staking_amount, treasury_amount)`
-    ///
-    /// On a deferred staking portion (pool empty):
-    /// * `FEE_DEFR`  — `(token, deferred_amount)`
+    /// Exactly one per successful call:
+    /// * `FEE_FLSH` — `(token, total, staking_amount, reserve_amount,
+    ///   jackpot_amount, treasury_amount)`
+    /// * `FEE_DEFR` — `(token, deferred_amount)`, staking pool empty
     pub fn flush(env: Env, token: Address) -> Result<(), FeeRouterError> {
         RouterStorage::load_admin(&env)?; // ensure initialized
         Self::require_operational(&env)?;
@@ -318,56 +325,21 @@ impl FeeRouterContract {
 
         let staking_client = StakingClient::new(&env, &staking_contract_addr);
 
-        // Determine whether this token is the staking token.  Only the staking
-        // token is routed to `distribute_rewards`; others go entirely to the
-        // treasury.
-        let is_staking_token = {
-            // We probe the staking contract's token.  This is a cross-contract
-            // read: if it panics the whole transaction reverts, which is safe.
-            let staking_token_client =
-                token::TokenClient::new(&env, &staking_contract_addr);
-            // Use the contract address itself as an indirect identifier: compare
-            // the token address with the staking contract's registered token.
-            // We don't have a `token()` method on the stub, so we compare the
-            // address we were given with what the storage has.
-            // The staking contract stores its token in persistent storage keyed
-            // by `symbol_short!("TOKEN")`, but we cannot read a peer contract's
-            // storage directly.  Instead we use the staking client and fall back
-            // to routing 100% to the treasury when the token is unknown.
-            //
-            // For a clean on-chain check we rely on the convention that only the
-            // staking token should be routed to `distribute_rewards`.  The caller
-            // is responsible for passing the correct staking token address via the
-            // governed `staking_contract` registration.
-            //
-            // The check here is: if `share_bps > 0` AND the staking pool has
-            // shares, treat the token as the staking token.  This is intentionally
-            // permissive — admin controls which staking contract is registered, so
-            // any token flushed against a non-zero share pool is considered valid
-            // to route to staking.  Add a stricter token whitelist in a future
-            // governance upgrade if required.
-            let _ = staking_token_client; // suppress unused warning
-            share_bps > 0
-        };
-
         let staking_amount: i128;
         let treasury_amount: i128;
 
+        // Read at flush time, so fees received before a `set_staking_contract`
+        // follow the new contract's token.
+        let is_staking_token = share_bps > 0 && token == staking_client.token();
         if is_staking_token {
-            // Check whether the staking pool has any shares outstanding.
-            let total_shares = staking_client.total_shares();
-            if total_shares == 0 {
-                // Staking pool is empty — defer the staking portion to treasury
-                // for this flush so fees are never stranded.
+            if staking_client.total_shares() == 0 {
                 env.events()
-                    .publish((symbol_short!("FEE_DEFR"),), (token.clone(), total));
-                return Err(FeeRouterError::StakingPoolEmpty);
+                    .publish((symbol_short!("FEE_DEFR"),), (token, total));
+                return Ok(());
             }
 
-            staking_amount = (total as i128)
-                .checked_mul(share_bps as i128)
-                .and_then(|v| v.checked_div(MAX_STAKING_SHARE_BPS as i128))
-                .ok_or(FeeRouterError::ArithmeticOverflow)?;
+            // Rounds down; the remainder goes to the treasury.
+            staking_amount = slice(share_bps)?;
             treasury_amount = total
                 .checked_sub(staking_amount)
                 .and_then(|v| v.checked_sub(reserve_amount))
@@ -612,8 +584,8 @@ impl FeeRouterContract {
     pub fn commit_destination_share(env: Env) -> Result<(), FeeRouterError> {
         let reserve_key = storage::DataKey::PendingReserveShare;
         let jackpot_key = storage::DataKey::PendingJackpotShare;
-        let change = RouterStorage::load_pending_destination_share(&env, &reserve_key)
-            .or_else(|| RouterStorage::load_pending_destination_share(&env, &jackpot_key))
+        let change = RouterStorage::load_pending_destination_share(&env, reserve_key.clone())
+            .or_else(|| RouterStorage::load_pending_destination_share(&env, jackpot_key.clone()))
             .ok_or(FeeRouterError::NoPendingDestinationShare)?;
 
         if env.ledger().timestamp() < change.execute_after {
@@ -667,8 +639,8 @@ impl FeeRouterContract {
         Self::require_admin(&env)?;
         let reserve_key = storage::DataKey::PendingReserveShare;
         let jackpot_key = storage::DataKey::PendingJackpotShare;
-        let found = RouterStorage::load_pending_destination_share(&env, &reserve_key).is_some()
-            || RouterStorage::load_pending_destination_share(&env, &jackpot_key).is_some();
+        let found = RouterStorage::load_pending_destination_share(&env, reserve_key.clone()).is_some()
+            || RouterStorage::load_pending_destination_share(&env, jackpot_key.clone()).is_some();
         if !found {
             return Err(FeeRouterError::NoPendingDestinationShare);
         }

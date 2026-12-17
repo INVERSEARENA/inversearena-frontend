@@ -4,7 +4,7 @@
 
 extern crate std;
 
-use idle_strategy::{IdleStrategy, IdleStrategyClient};
+use idle_strategy::{IdleStrategy, IdleStrategyClient, StrategyError};
 use soroban_sdk::{
     Address, Env, contract, contractimpl,
     testutils::{Address as _, Ledger},
@@ -236,9 +236,16 @@ fn mint(fx: &Fx, to: &Address, amount: i128) {
     StellarAssetClient::new(&fx.env, &fx.token).mint(to, &amount);
 }
 
+/// Deploy an idle strategy bound to `vault` and `token`.
+fn bound_idle(fx: &Fx, vault: &Address, token: &Address) -> Address {
+    let admin = Address::generate(&fx.env);
+    let id = fx.env.register(IdleStrategy, (admin.clone(),));
+    IdleStrategyClient::new(&fx.env, &id).initialize(&admin, vault, token);
+    id
+}
+
 fn idle(fx: &Fx) -> Address {
-    let id = fx.env.register(IdleStrategy, ());
-    IdleStrategyClient::new(&fx.env, &id).initialize(&fx.token);
+    let id = bound_idle(fx, &fx.client.address, &fx.token);
     VaultRegistryClient::new(&fx.env, &fx.registry).approve(&id);
     id
 }
@@ -272,10 +279,47 @@ fn caps_split_a_deposit_across_strategies_in_order() {
 #[test]
 fn unapproved_strategy_is_rejected() {
     let fx = setup();
-    let id = fx.env.register(IdleStrategy, ());
-    IdleStrategyClient::new(&fx.env, &id).initialize(&fx.token);
+    let id = bound_idle(&fx, &fx.client.address, &fx.token);
     let result = fx.client.try_add_strategy(&id, &10_000);
     assert_eq!(result, Err(Ok(RwaError::StrategyNotApproved)));
+}
+
+#[test]
+fn strategy_bound_to_another_vault_or_token_is_rejected() {
+    let fx = setup();
+    let other_token = fx
+        .env
+        .register_stellar_asset_contract_v2(Address::generate(&fx.env))
+        .address();
+    for id in [
+        bound_idle(&fx, &Address::generate(&fx.env), &fx.token),
+        bound_idle(&fx, &fx.client.address, &other_token),
+    ] {
+        VaultRegistryClient::new(&fx.env, &fx.registry).approve(&id);
+        assert_eq!(
+            fx.client.try_add_strategy(&id, &10_000),
+            Err(Ok(RwaError::StrategyBindingMismatch))
+        );
+    }
+    assert_eq!(fx.client.get_strategies().len(), 0);
+}
+
+#[test]
+fn an_outsider_deposit_cannot_lock_the_adapter_out_of_its_strategy() {
+    let fx = setup();
+    let strategy = idle(&fx);
+    fx.client.add_strategy(&strategy, &10_000);
+    let attacker = Address::generate(&fx.env);
+    mint(&fx, &attacker, 1);
+    assert_eq!(
+        IdleStrategyClient::new(&fx.env, &strategy).try_deposit(&attacker, &1),
+        Err(Ok(StrategyError::NotVault))
+    );
+
+    let user = Address::generate(&fx.env);
+    mint(&fx, &user, 1_000);
+    fx.client.deposit(&user, &1_000);
+    assert_eq!(fx.client.withdraw_all(&user), 1_000);
 }
 
 #[test]

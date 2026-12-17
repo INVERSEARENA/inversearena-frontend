@@ -132,8 +132,8 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 2 | `AlreadyInitialized` | — |
 | 3 | `Unauthorized` | — |
 | 4 | `InvalidShareBps` | `staking_share_bps` exceeds `MAX_STAKING_SHARE_BPS`. |
-| 5 | `BelowMinFlushAmount` | Flush amount is below `MIN_FLUSH_AMOUNT`; deferred. |
-| 6 | `StakingPoolEmpty` | The staking pool holds no shares; staking portion is deferred. |
+| 5 | `BelowMinFlushAmount` | Flush amount is below `MIN_FLUSH_AMOUNT`; the balance is preserved. |
+| 6 | `StakingPoolEmpty` | No longer returned: since #1884 a flush against an empty staking pool succeeds and emits `FEE_DEFR`. The code stays reserved. |
 | 7 | `ArithmeticOverflow` | A checked arithmetic operation would overflow or underflow i128. |
 | 8 | `NoPendingShareChange` | No pending share change has been proposed. |
 | 9 | `TimelockNotExpired` | The timelock on the pending share change has not yet elapsed. |
@@ -141,11 +141,16 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 11 | `InvalidSplitBps` | A committed split would route more than 100% of a flush to staking + reserve + jackpot (#1901, #1903). Conservation guard. |
 | 12 | `DestinationNotSet` | A destination's share is non-zero but its contract address has not been configured. The flush defers (balance preserved) rather than silently re-routing that slice to the treasury. |
 | 13 | `NoPendingDestinationShare` | No timelocked destination-share change has been proposed. |
-| 14 | `Paused` | The router is paused; no fees are taken in or flushed. |
-| 15 | `MigrationPending` | Storage is in an older layout; call `migrate` first. |
-| 16 | `NoPendingUpgrade` | No upgrade has been proposed. |
-| 17 | `UpgradeTimelockPending` | The timelock on the pending upgrade has not yet elapsed. |
-| 18 | `UpgradeHashMismatch` | The hash passed to `upgrade` is not the proposed one. |
+
+### `idle_strategy` — `StrategyError`
+
+| Code | Variant | Meaning |
+| --- | --- | --- |
+| 1 | `NotInitialized` | `initialize` has not been called yet. |
+| 2 | `AlreadyInitialized` | The vault and token are already bound. |
+| 3 | `Unauthorized` | `initialize` was called with an admin other than the one bound at deployment. |
+| 4 | `NotVault` | `deposit` was called by an address other than the bound vault. |
+| 5 | `InvalidAmount` | The amount was zero or negative. |
 
 ### `oracle` — `OracleError`
 
@@ -210,10 +215,7 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 14 | `StrategyNotEmpty` | `remove_strategy` was called while the strategy still holds assets. |
 | 15 | `CapExceeded` | Deposit or rebalance would push a strategy past its allocation cap. |
 | 16 | `UnknownStrategy` | Strategy address is not registered on this adapter. |
-| 17 | `StrategyShortPaid` | A strategy's `withdraw` succeeded but the adapter's balance grew by less than it asked for (#1888). |
-| 18 | `StrategyOverReported` | A strategy reports more assets than it was given plus the yield cap allows (#1888). |
-| 19 | `StrategyDepositMismatch` | A strategy's `deposit` did not take exactly the amount offered (#1888). |
-| 20 | `FeeOnTransferToken` | The stake token delivers less than the amount transferred (#1888). |
+| 17 | `StrategyBindingMismatch` | The strategy reports a different vault or token than this adapter's, so it would reject deposits or distort share pricing (#1882). |
 
 ### `staking` — `StakingError`
 

@@ -110,11 +110,16 @@ export const CONTRACT_ERRORS = {
       11: "InvalidSplitBps",
       12: "DestinationNotSet",
       13: "NoPendingDestinationShare",
-      14: "Paused",
-      15: "MigrationPending",
-      16: "NoPendingUpgrade",
-      17: "UpgradeTimelockPending",
-      18: "UpgradeHashMismatch",
+    },
+  },
+  idle_strategy: {
+    enumName: "StrategyError",
+    codes: {
+      1: "NotInitialized",
+      2: "AlreadyInitialized",
+      3: "Unauthorized",
+      4: "NotVault",
+      5: "InvalidAmount",
     },
   },
   oracle: {
@@ -179,10 +184,7 @@ export const CONTRACT_ERRORS = {
       14: "StrategyNotEmpty",
       15: "CapExceeded",
       16: "UnknownStrategy",
-      17: "StrategyShortPaid",
-      18: "StrategyOverReported",
-      19: "StrategyDepositMismatch",
-      20: "FeeOnTransferToken",
+      17: "StrategyBindingMismatch",
     },
   },
   staking: {

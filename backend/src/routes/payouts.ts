@@ -73,7 +73,7 @@ export function createPayoutsRouter(
       }
 
       const { payoutId, winnerId } = IssueEligibilityBodySchema.parse(req.body);
-      const token = feeSponsorshipService.issueEligibility(winnerId, "payout", payoutId);
+      const token = await feeSponsorshipService.issueEligibility(winnerId, "payout", payoutId);
       res.status(201).json(token);
     }),
   );
@@ -95,7 +95,7 @@ export function createPayoutsRouter(
       if (!tokenId) throw apiError(400, "INVALID_TOKEN_ID", "tokenId is required");
 
       try {
-        const consumed = feeSponsorshipService.consumeEligibility(tokenId);
+        const consumed = await feeSponsorshipService.consumeEligibility(tokenId);
         res.json(consumed);
       } catch (err) {
         if (err instanceof EligibilityConsumedError) {
@@ -128,7 +128,7 @@ export function createPayoutsRouter(
       const tokenId = req.params.tokenId;
       if (!tokenId) throw apiError(400, "INVALID_TOKEN_ID", "tokenId is required");
 
-      const token = feeSponsorshipService.getEligibility(tokenId);
+      const token = await feeSponsorshipService.getEligibility(tokenId);
       if (!token) throw apiError(404, "ELIGIBILITY_NOT_FOUND", `Token ${tokenId} not found`);
 
       res.json(token);
@@ -156,7 +156,7 @@ export function createPayoutsRouter(
         throw apiError(403, "FORBIDDEN", "You may only list your own eligibility tokens");
       }
 
-      const tokens = feeSponsorshipService.listPendingForWinner(winnerId);
+      const tokens = await feeSponsorshipService.listPendingForWinner(winnerId);
       res.json({ tokens });
     }),
   );
@@ -183,7 +183,7 @@ export function createPayoutsRouter(
 
       const { winnerId, transactionType, arenaId } = TransactionEligibilitySchema.parse(req.body);
 
-      const token = feeSponsorshipService.issueEligibility(
+      const token = await feeSponsorshipService.issueEligibility(
         winnerId,
         transactionType as any,
         arenaId

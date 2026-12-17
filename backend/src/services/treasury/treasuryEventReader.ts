@@ -7,6 +7,11 @@
  * owns only the RPC call + pagination, mirroring
  * `onChainReader.ts`'s `getArenaEvents` pagination contract exactly (one RPC
  * call per page; batching/looping belongs to the caller).
+ *
+ * Works for arena contracts and for the fee router. A successful router
+ * `flush` yields either `FEE_FLSH` (funds moved) or, since #1884, a committed
+ * `FEE_DEFR` (staking pool empty, nothing moved). Consumers must not treat the
+ * latter as a payout, nor sum its amounts.
  */
 
 import { StellarRpcGateway } from "../../../../frontend/src/shared/lib/stellar/stellarRpcGateway";
@@ -61,6 +66,8 @@ export {
   type TreasuryEventTopic,
   type ClaimedTreasuryEvent,
   type FeeUpdatedTreasuryEvent,
+  type FeeFlushedTreasuryEvent,
+  type FeeDeferredTreasuryEvent,
   type UnknownTreasuryEvent,
   type TreasuryEvent,
 } from "../../domain/treasuryEventDecoder";

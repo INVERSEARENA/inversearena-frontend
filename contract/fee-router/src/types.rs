@@ -83,9 +83,10 @@ pub enum FeeRouterError {
     Unauthorized = 3,
     /// `staking_share_bps` exceeds `MAX_STAKING_SHARE_BPS`.
     InvalidShareBps = 4,
-    /// Flush amount is below `MIN_FLUSH_AMOUNT`; deferred.
+    /// Flush amount is below `MIN_FLUSH_AMOUNT`; the balance is preserved.
     BelowMinFlushAmount = 5,
-    /// The staking pool holds no shares; staking portion is deferred.
+    /// No longer returned: since #1884 a flush against an empty staking pool
+    /// succeeds and emits `FEE_DEFR`. The code stays reserved.
     StakingPoolEmpty = 6,
     /// A checked arithmetic operation would overflow or underflow i128.
     ArithmeticOverflow = 7,
