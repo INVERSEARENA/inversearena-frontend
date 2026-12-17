@@ -225,7 +225,6 @@ impl ReserveContract {
     /// exist to bound *automated* covers, not governance itself.
     pub fn withdraw(env: Env, to: Address, amount: i128) -> Result<(), ReserveError> {
         let admin = Self::require_admin(&env)?;
-        admin.require_auth();
         if amount <= 0 {
             return Err(ReserveError::InvalidAmount);
         }

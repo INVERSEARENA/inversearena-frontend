@@ -1,5 +1,5 @@
 use crate::types::{Caps, ReserveError};
-use soroban_sdk::{Address, Env, IntoVal, Val, contracttype};
+use soroban_sdk::{Address, Env, IntoVal, TryFromVal, Val, contracttype};
 
 pub(crate) const PERSISTENT_TTL_THRESHOLD: u32 = 518_400;
 pub(crate) const PERSISTENT_TTL_EXTEND_TO: u32 = 6_307_200;
@@ -37,12 +37,12 @@ impl ReserveStorage {
         }
     }
 
-    fn set<K: IntoVal<Env, Val>, V>(env: &Env, key: &K, value: &V) {
+    fn set<K: IntoVal<Env, Val>, V: IntoVal<Env, Val>>(env: &Env, key: &K, value: &V) {
         env.storage().persistent().set(key, value);
         Self::extend(env, key);
     }
 
-    fn get<K: IntoVal<Env, Val>, V>(env: &Env, key: &K) -> Option<V> {
+    fn get<K: IntoVal<Env, Val>, V: TryFromVal<Env, Val>>(env: &Env, key: &K) -> Option<V> {
         Self::extend(env, key);
         env.storage().persistent().get(key)
     }

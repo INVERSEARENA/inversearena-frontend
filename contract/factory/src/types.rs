@@ -31,6 +31,8 @@ pub struct PoolConfig {
     /// Number of supported choices. `2` preserves the binary arena rules;
     /// `3` enables the third minority option.
     pub option_count: u32,
+    /// Gives every player one automatic save from elimination.
+    pub extra_life_enabled: bool,
 }
 
 /// The vault settings `create_pool` checks a pool against (#1634).

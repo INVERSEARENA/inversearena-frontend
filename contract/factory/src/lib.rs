@@ -66,6 +66,7 @@ pub trait ArenaInterface {
     /// Set right after `initialize`; see arena's `set_start_deadline` (#1579).
     fn set_start_deadline(env: Env, deadline: u64);
     fn set_option_count(env: Env, option_count: u32);
+    fn set_extra_life_enabled(env: Env, enabled: bool);
 }
 
 /// Local stub for the RWA adapter's `config()` read (#1634). Local for the
@@ -90,7 +91,8 @@ const MAX_START_DELAY_SECONDS: u64 = 2_592_000;
 /// Bumped to 2 for #1583: adds `set_global_pause` and `is_globally_paused`.
 /// Bumped to 3 for #1572: adds `get_active_pool_count`, a read-only view of
 /// a host's current Active-pool count for rematch headroom checks.
-const CONTRACT_VERSION: u32 = 3;
+/// Bumped to 4 for #1924: adds `set_refund_keeper` and `refund_keeper`.
+const CONTRACT_VERSION: u32 = 4;
 
 /// The decimal precision `min_stake` is denominated in, matching Stellar's
 /// native asset (and the staking contract's own `MIN_INITIAL_STAKE`
@@ -623,6 +625,27 @@ impl FactoryContract {
         FactoryStorage::is_globally_paused(&env)
     }
 
+    /// Set or clear the account that may push refunds on every arena this
+    /// factory deployed, through `ArenaContract::refund_batch` (#1924).
+    ///
+    /// The keeper can only send a cancelled arena's refunds to the players (or
+    /// sponsors) they already belong to, so a hot key is acceptable here.
+    ///
+    /// # Events
+    /// Emits `KEEPER` with the new keeper, or `None` when cleared.
+    pub fn set_refund_keeper(env: Env, keeper: Option<Address>) -> Result<(), FactoryError> {
+        FactoryStorage::require_current_storage_version(&env)?;
+        Self::require_admin(&env)?;
+        FactoryStorage::save_refund_keeper(&env, keeper.clone());
+        env.events().publish((symbol_short!("KEEPER"),), (keeper,));
+        Ok(())
+    }
+
+    /// The account allowed to push refunds, if one is set (#1924).
+    pub fn refund_keeper(env: Env) -> Option<Address> {
+        FactoryStorage::load_refund_keeper(&env)
+    }
+
     /// The factory's current protocol admin (#1629).
     ///
     /// Every arena this factory deploys reads this address to resolve its
@@ -765,6 +788,9 @@ impl FactoryContract {
         );
         ArenaClient::new(&env, &arena).set_start_deadline(&config.start_deadline);
         ArenaClient::new(&env, &arena).set_option_count(&config.option_count);
+        if config.extra_life_enabled {
+            ArenaClient::new(&env, &arena).set_extra_life_enabled(&true);
+        }
 
         FactoryStorage::save_creator_stake(
             &env,

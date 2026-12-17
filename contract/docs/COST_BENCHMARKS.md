@@ -20,6 +20,7 @@ would leave those costs out.
 | `arena/resolve_round` | 10, 50, 100 (= `MAX_PLAYERS_ALLOWED`) | resolving a round with one minority survivor |
 | `arena/claim` | 10, 50, 100 | the winner claiming the prize |
 | `arena/claim_refund` | 10 | a refund after `force_cancel_arena` |
+| `arena/refund_batch` | 1, 10, 20 | pushing every refund of a cancelled arena; 20 is the backend runner's batch size |
 | `staking/stake`, `staking/unstake` | 2 stakers | staking into an existing pool, then withdrawing |
 
 Each benchmark reads `env.cost_estimate().resources()` and `.fee()` after the

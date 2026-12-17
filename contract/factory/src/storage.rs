@@ -54,6 +54,8 @@ pub enum DataKey {
     /// integration — created, but not yet finished or cancelled.
     LiveUse(RegistryKind, Address),
     StorageVersion,
+    /// #1924: Account allowed to push refunds on every arena, besides the admin.
+    RefundKeeper,
 }
 
 #[contracttype]
@@ -118,6 +120,20 @@ impl FactoryStorage {
             .persistent()
             .get(&DataKey::Admin)
             .ok_or(FactoryError::NotInitialized)
+    }
+
+    pub fn save_refund_keeper(env: &Env, keeper: Option<Address>) {
+        match keeper {
+            Some(keeper) => env
+                .storage()
+                .instance()
+                .set(&DataKey::RefundKeeper, &keeper),
+            None => env.storage().instance().remove(&DataKey::RefundKeeper),
+        }
+    }
+
+    pub fn load_refund_keeper(env: &Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::RefundKeeper)
     }
 
     pub fn save_pending_admin(env: &Env, admin: &Address) {

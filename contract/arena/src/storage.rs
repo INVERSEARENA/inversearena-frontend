@@ -1331,15 +1331,15 @@ impl ArenaStorage {
     }
 
     pub fn save_round_schedule(env: &Env, schedule: &RoundSchedule) {
-        Self::extend_persistent_ttl(env, &DataKey::RoundSchedule);
         env.storage()
             .persistent()
             .set(&DataKey::RoundSchedule, schedule);
+        Self::extend_persistent_ttl(env, &DataKey::RoundSchedule);
     }
 
     pub fn load_round_schedule(env: &Env) -> Option<RoundSchedule> {
-        Self::extend_persistent_ttl(env, &DataKey::RoundSchedule);
         if let Some(schedule) = env.storage().persistent().get(&DataKey::RoundSchedule) {
+            Self::extend_persistent_ttl(env, &DataKey::RoundSchedule);
             return Some(schedule);
         }
         // Migration: derive from legacy fields on read (#1836)
@@ -1571,6 +1571,13 @@ impl ArenaStorage {
         let key = DataKey::RefundClaimed(player.clone());
         env.storage().persistent().set(&key, &true);
         Self::extend_persistent_ttl(env, &key);
+    }
+
+    /// Undo `set_refund_claimed` when the transfer it guarded did not happen.
+    pub fn clear_refund_claimed(env: &Env, player: &Address) {
+        env.storage()
+            .persistent()
+            .remove(&DataKey::RefundClaimed(player.clone()));
     }
 
     /// Record the payer who funded a sponsored entry (#1715).

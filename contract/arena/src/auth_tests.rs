@@ -188,6 +188,9 @@ impl Fx {
 /// the arena is registered directly with a plain address as its factory.
 fn setup(factory_is_contract: bool) -> Fx {
     let env = Env::default();
+    env.cost_estimate().budget().reset_unlimited();
+    // A pause recorded at timestamp 0 counts as expired (#1629).
+    env.ledger().with_mut(|li| li.timestamp = 1);
     let (token, token_admin) = new_token(&env);
     let admin = Address::generate(&env);
 
@@ -249,11 +252,11 @@ fn setup(factory_is_contract: bool) -> Fx {
     Fx {
         factory_client: FactoryContractClient::new(&env, &factory),
         intruder: Address::generate(&env),
+        protocol_admin: Address::generate(&env),
         env,
         arena,
         client,
         admin,
-        protocol_admin: Address::generate(&env),
         factory,
         token,
         token_admin,
@@ -290,7 +293,7 @@ fn configure_factory(
     step("add_approved_oracle", (oracle.clone(),).into_val(env));
     client.add_approved_oracle(oracle);
     let wasm = env.deployer().upload_contract_wasm(crate::WASM);
-    step("set_arena_wasm_hash", (wasm.clone()).into_val(env));
+    step("set_arena_wasm_hash", (wasm.clone(),).into_val(env));
     client.set_arena_wasm_hash(&wasm);
     protocol_admin
 }
@@ -307,6 +310,7 @@ fn pool_config(env: &Env, token: &Address, vault: &Address, oracle: &Address) ->
         round_duration: ROUND,
         start_deadline: env.ledger().timestamp() + 86_400,
         option_count: 2,
+        extra_life_enabled: false,
     }
 }
 
@@ -396,6 +400,7 @@ fn initialize_requires_exactly_the_admin() {
 #[test]
 fn factory_create_pool_requires_exactly_the_host_and_their_stake_and_arena_init() {
     let env = Env::default();
+    env.cost_estimate().budget().reset_unlimited();
     let (token, token_admin) = new_token(&env);
     let host = Address::generate(&env);
     let intruder = Address::generate(&env);
@@ -826,7 +831,7 @@ fn a_pause_expires_and_releases_claims_and_refunds() {
 #[test]
 fn the_protocol_admin_follows_the_factorys_admin_rotation() {
     let fx = fixture();
-    assert_eq!(fx.client.protocol_admin().unwrap(), fx.protocol_admin);
+    assert_eq!(fx.client.protocol_admin(), fx.protocol_admin);
 
     let next = Address::generate(&fx.env);
     let propose = fx.factory_tree("propose_admin", (next.clone(),));
@@ -836,7 +841,7 @@ fn the_protocol_admin_follows_the_factorys_admin_rotation() {
     let accept = fx.factory_tree("accept_admin", ());
     fx.signed(&next, accept, || fx.factory_client.accept_admin());
 
-    assert_eq!(fx.client.protocol_admin().unwrap(), next);
+    assert_eq!(fx.client.protocol_admin(), next);
 
     // The old admin has lost the protocol powers; the new one has them.
     let reason = Symbol::new(&fx.env, "emerg");

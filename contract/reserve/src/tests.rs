@@ -37,14 +37,15 @@ fn fixture() -> Fixture {
     let arena_two = Address::generate(&env);
 
     let token_admin = Address::generate(&env);
-    let token_id = env.register_stellar_asset_contract_v2(token_admin.clone());
+    let token_id = env
+        .register_stellar_asset_contract_v2(token_admin)
+        .address();
     let token = TokenClient::new(&env, &token_id);
-    StellarAssetClient::new(&env, &token_id).mint(&admin, &50_000_000);
 
     let reserve_id = env.register(ReserveContract, ());
     let reserve = ReserveContractClient::new(&env, &reserve_id);
 
-    token.mint(&admin, &50_000_000);
+    StellarAssetClient::new(&env, &token_id).mint(&admin, &50_000_000);
     token.approve(&admin, &reserve_id, &50_000_000, &200);
 
     reserve.initialize(&admin, &token_id, &20_000_000, &30_000_000);
@@ -142,7 +143,7 @@ fn per_day_cap_resets_on_the_next_utc_day() {
 #[test]
 fn insufficient_reserve_leaves_arena_uncovered() {
     let f = fixture();
-    f.reserve.withdraw(&f.admin, &f.admin, &50_000_000);
+    f.reserve.withdraw(&f.admin, &50_000_000);
     let err = f
         .reserve
         .try_cover(&f.admin, &f.arena, &1)
@@ -160,7 +161,7 @@ fn invalid_amounts_and_caps_are_refused() {
         ReserveError::InvalidAmount
     );
     assert_eq!(
-        f.reserve.try_set_caps(&f.admin, &-1, &1).unwrap_err().unwrap(),
+        f.reserve.try_set_caps(&-1, &1).unwrap_err().unwrap(),
         ReserveError::InvalidCap
     );
 }
@@ -173,7 +174,7 @@ fn cover_racing_claim_keeps_reserve_balance_consistent() {
     // hold before and after either interleaving.
     let f = fixture();
     f.reserve.cover(&f.keeper, &f.arena, &7_000_000);
-    f.reserve.withdraw(&f.admin, &f.admin, &3_000_000);
+    f.reserve.withdraw(&f.admin, &3_000_000);
     let tracked = f.reserve.balance();
     let actual = f.token.balance(&f.reserve.address);
     assert_eq!(tracked, actual);
@@ -182,9 +183,11 @@ fn cover_racing_claim_keeps_reserve_balance_consistent() {
         50_000_000 - 7_000_000 - 3_000_000
     );
     // Storage-layout sanity: the accounting keys exist after use.
-    assert!(f
-        .env
-        .storage()
-        .persistent()
-        .has(&DataKey::ArenaCovered(f.arena.clone())));
+    f.env.as_contract(&f.reserve.address, || {
+        assert!(f
+            .env
+            .storage()
+            .persistent()
+            .has(&DataKey::ArenaCovered(f.arena.clone())));
+    });
 }
