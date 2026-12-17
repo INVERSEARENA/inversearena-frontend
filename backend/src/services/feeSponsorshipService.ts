@@ -16,9 +16,21 @@
  *               Re-use is rejected with 409 ELIGIBILITY_ALREADY_CONSUMED.
  *   EXPIRED   — the token was not consumed within TTL_HOURS.
  *
- * Atomicity   : `consumeEligibility` updates the record to CONSUMED in a
- *               single atomic write.  Concurrent requests with the same token
- *               will see a status that is no longer PENDING and receive a 409.
+ * Storage     : Redis holds the tokens (`cache/feeEligibilityStore.ts`) and
+ *               decides every transition in a Lua script, so exactly one
+ *               consumer wins across all API replicas (#1883).  Expiry uses
+ *               the Redis clock.  Postgres keeps one `FeeSponsorshipAudit` row
+ *               per token.
+ *
+ * Failure     : Redis down     — issue and consume fail; nothing is sponsored.
+ *               Redis failover — a replica promoted before it received a
+ *               consume would offer the token again.  The audit row is a second
+ *               compare-and-set that rejects that repeat, and it also stops a
+ *               consumed transaction from being re-issued once Redis has
+ *               dropped its keys.
+ *               Postgres down  — issue fails, because prior consumption cannot
+ *               be ruled out.  Consume relies on Redis alone and logs the
+ *               missed audit write.
  *
  * Compatibility: Adds a new optional `sponsorFee` flag to POST /api/payouts.
  *               Existing payout creation calls that omit the flag are
@@ -27,11 +39,20 @@
  *               feature so it can be rolled out gradually.
  */
 
+import { randomUUID } from "node:crypto";
+import { Prisma, type FeeSponsorshipAudit, type PrismaClient } from "@prisma/client";
+import {
+  feeEligibilityStore,
+  type EligibilityRecord,
+  type FeeEligibilityStore,
+} from "../cache/feeEligibilityStore";
+import { prisma as defaultPrisma } from "../db/prisma";
 import { logger } from "../utils/logger";
 import {
   feeEligibilityIssuedTotal,
   feeEligibilityConsumedTotal,
   feeEligibilityExpiredTotal,
+  feeEligibilityDoubleConsumeRejectedTotal,
 } from "../utils/metrics";
 import { env } from "../config/env";
 
@@ -92,67 +113,95 @@ export class EligibilityNotFoundError extends Error {
   }
 }
 
-// ── In-process store (replace with Redis / DB in production) ──────────────────
+// ── Mapping ───────────────────────────────────────────────────────────────────
 
-// Keyed by tokenId.  In production this should be a Redis hash or Postgres
-// table with a TTL index for automatic expiry.
-const tokenStore = new Map<string, FeeEligibilityToken>();
+function toToken(record: EligibilityRecord): FeeEligibilityToken {
+  const elapsed = record.status === "PENDING" && record.expiresAtMs <= Date.now();
+  const transactionType = record.transactionType as TransactionType;
+  return {
+    tokenId: record.tokenId,
+    ...(record.transactionId &&
+      (transactionType === "payout" ? { payoutId: record.transactionId } : { arenaId: record.transactionId })),
+    winnerId: record.winnerId,
+    transactionType,
+    issuedAt: new Date(record.issuedAtMs).toISOString(),
+    expiresAt: new Date(record.expiresAtMs).toISOString(),
+    status: elapsed ? "EXPIRED" : record.status,
+    consumedAt: record.consumedAtMs === null ? null : new Date(record.consumedAtMs).toISOString(),
+  };
+}
+
+function fromAudit(row: FeeSponsorshipAudit): EligibilityRecord {
+  return {
+    tokenId: row.tokenId,
+    winnerId: row.winnerId,
+    transactionType: row.transactionType,
+    transactionId: row.transactionId,
+    status: row.status as EligibilityStatus,
+    issuedAtMs: row.issuedAt.getTime(),
+    expiresAtMs: row.expiresAt.getTime(),
+    consumedAtMs: row.consumedAt?.getTime() ?? null,
+  };
+}
+
+function toAudit(record: EligibilityRecord): Prisma.FeeSponsorshipAuditCreateInput {
+  return {
+    tokenId: record.tokenId,
+    winnerId: record.winnerId,
+    transactionType: record.transactionType,
+    transactionId: record.transactionId,
+    status: record.status,
+    issuedAt: new Date(record.issuedAtMs),
+    expiresAt: new Date(record.expiresAtMs),
+    consumedAt: record.consumedAtMs === null ? null : new Date(record.consumedAtMs),
+  };
+}
 
 // ── Service ───────────────────────────────────────────────────────────────────
 
 export class FeeSponsorshipService {
+  constructor(
+    private readonly store: FeeEligibilityStore = feeEligibilityStore,
+    private readonly prisma: Pick<PrismaClient, "feeSponsorshipAudit"> = defaultPrisma,
+    private readonly ttlMs: number = TTL_HOURS * 60 * 60 * 1000,
+  ) {}
+
   /**
    * Issue a new, one-time fee eligibility token for a transaction (#1518).
    * Supports payout claims and arena gameplay transactions (join, commit, reveal).
    *
-   * Idempotent per (transactionType, transactionId, winnerId): issuing twice for the same pair
-   * returns the existing token.
+   * Idempotent per (winnerId, transactionType, transactionId): while a token is
+   * pending, and forever once it is consumed, issuing again returns that token.
+   * An expired token is replaced.
    */
-  issueEligibility(
+  async issueEligibility(
     winnerId: string,
     transactionType: TransactionType = "payout",
     transactionId: string | null = null,
-  ): FeeEligibilityToken {
-    const payoutId = transactionType === "payout" ? transactionId : null;
-    const arenaId = ["join", "commit", "reveal"].includes(transactionType) ? transactionId : null;
+  ): Promise<FeeEligibilityToken> {
+    const spent = await this.prisma.feeSponsorshipAudit.findFirst({
+      where: { winnerId, transactionType, transactionId, status: "CONSUMED" },
+    });
+    if (spent) return toToken(fromAudit(spent));
 
-    // Idempotency: return existing pending token for this transaction.
-    for (const token of tokenStore.values()) {
-      if (token.winnerId === winnerId && token.transactionType === transactionType) {
-        if (
-          (transactionType === "payout" && token.payoutId === payoutId) ||
-          (transactionType !== "payout" && token.arenaId === arenaId)
-        ) {
-          logger.debug(
-            { winnerId, transactionType, transactionId },
-            "fee_eligibility_idempotent_return"
-          );
-          return token;
-        }
-      }
-    }
-
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + TTL_HOURS * 60 * 60 * 1000);
-    const tokenId = `fse_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-
-    const token: FeeEligibilityToken = {
-      tokenId,
-      ...(payoutId && { payoutId }),
-      ...(arenaId && { arenaId }),
+    const { record, created } = await this.store.issue({
+      tokenId: `fse_${randomUUID()}`,
       winnerId,
       transactionType,
-      issuedAt: now.toISOString(),
-      expiresAt: expiresAt.toISOString(),
-      status: "PENDING",
-      consumedAt: null,
-    };
+      transactionId,
+      ttlMs: this.ttlMs,
+    });
+    if (!created) {
+      logger.debug({ winnerId, transactionType, transactionId }, "fee_eligibility_idempotent_return");
+      return toToken(record);
+    }
 
-    tokenStore.set(tokenId, token);
     feeEligibilityIssuedTotal.inc();
-    logger.info({ tokenId, transactionType, winnerId }, "fee_eligibility_issued");
-
-    return token;
+    logger.info({ tokenId: record.tokenId, transactionType, winnerId }, "fee_eligibility_issued");
+    await this.audit(record.tokenId, async () => {
+      await this.prisma.feeSponsorshipAudit.create({ data: toAudit(record) });
+    });
+    return toToken(record);
   }
 
   /**
@@ -160,60 +209,95 @@ export class FeeSponsorshipService {
    * Throws if the token is not found, already consumed, or expired.
    * After this call the backend will sponsor the network fee for the payout.
    */
-  consumeEligibility(tokenId: string): FeeEligibilityToken {
-    const token = tokenStore.get(tokenId);
-    if (!token) throw new EligibilityNotFoundError(tokenId);
+  async consumeEligibility(tokenId: string): Promise<FeeEligibilityToken> {
+    const result = await this.store.consume(tokenId, randomUUID());
 
-    // Lazy expiry check
-    if (token.status === "PENDING" && new Date() > new Date(token.expiresAt)) {
-      const expired: FeeEligibilityToken = { ...token, status: "EXPIRED" };
-      tokenStore.set(tokenId, expired);
-      feeEligibilityExpiredTotal.inc();
-      throw new EligibilityExpiredError(tokenId);
+    switch (result.outcome) {
+      case "already_consumed":
+        throw this.doubleConsume(tokenId);
+      case "expired":
+        if (result.first) {
+          feeEligibilityExpiredTotal.inc();
+          await this.audit(tokenId, async () => {
+            await this.prisma.feeSponsorshipAudit.updateMany({
+              where: { tokenId, status: "PENDING" },
+              data: { status: "EXPIRED" },
+            });
+          });
+        }
+        throw new EligibilityExpiredError(tokenId);
+      case "not_found":
+        throw await this.explainMissing(tokenId);
     }
 
-    if (token.status === "CONSUMED") throw new EligibilityConsumedError(tokenId);
-    if (token.status === "EXPIRED") throw new EligibilityExpiredError(tokenId);
-
-    // Mark consumed — atomic in a single-process model.
-    // In a clustered deployment, replace this with a Redis SET NX or a
-    // Postgres UPDATE … WHERE status = 'PENDING' RETURNING *.
-    const consumed: FeeEligibilityToken = {
-      ...token,
-      status: "CONSUMED",
-      consumedAt: new Date().toISOString(),
-    };
-    tokenStore.set(tokenId, consumed);
+    const { record } = result;
+    let recorded: boolean | undefined;
+    await this.audit(tokenId, async () => {
+      recorded = await this.recordConsumed(record);
+    });
+    // `undefined` means Postgres is unavailable: Redis already picked the winner.
+    if (recorded === false) throw this.doubleConsume(tokenId);
 
     feeEligibilityConsumedTotal.inc();
+    const token = toToken(record);
     logger.info({ tokenId, payoutId: token.payoutId, winnerId: token.winnerId }, "fee_eligibility_consumed");
-
-    return consumed;
+    return token;
   }
 
   /**
    * Retrieve a token by id (read-only).
    */
-  getEligibility(tokenId: string): FeeEligibilityToken | null {
-    return tokenStore.get(tokenId) ?? null;
+  async getEligibility(tokenId: string): Promise<FeeEligibilityToken | null> {
+    const record = await this.store.get(tokenId);
+    return record && toToken(record);
   }
 
   /**
    * Returns all pending tokens for a given winner (for display in dashboard).
    */
-  listPendingForWinner(winnerId: string): FeeEligibilityToken[] {
-    const now = new Date();
-    return Array.from(tokenStore.values()).filter(
-      (t) =>
-        t.winnerId === winnerId &&
-        t.status === "PENDING" &&
-        new Date(t.expiresAt) > now,
-    );
+  async listPendingForWinner(winnerId: string): Promise<FeeEligibilityToken[]> {
+    return (await this.store.listPending(winnerId)).map(toToken);
   }
 
-  /** Test helper — resets the in-process store. */
-  _resetForTest(): void {
-    tokenStore.clear();
+  /** Compare-and-set the audit row. False when it was already consumed. */
+  private async recordConsumed(record: EligibilityRecord): Promise<boolean> {
+    const { tokenId } = record;
+    const { count } = await this.prisma.feeSponsorshipAudit.updateMany({
+      where: { tokenId, status: { not: "CONSUMED" } },
+      data: { status: "CONSUMED", consumedAt: new Date(record.consumedAtMs ?? Date.now()) },
+    });
+    if (count === 1) return true;
+    try {
+      // No row yet if the write at issue time was missed.
+      await this.prisma.feeSponsorshipAudit.create({ data: toAudit(record) });
+      return true;
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") return false;
+      throw err;
+    }
+  }
+
+  /** Redis no longer has the token; the audit row may still say what became of it. */
+  private async explainMissing(tokenId: string): Promise<Error> {
+    const row = await this.prisma.feeSponsorshipAudit.findUnique({ where: { tokenId } });
+    if (row?.status === "CONSUMED") return this.doubleConsume(tokenId);
+    if (row && (row.status === "EXPIRED" || row.expiresAt <= new Date())) return new EligibilityExpiredError(tokenId);
+    return new EligibilityNotFoundError(tokenId);
+  }
+
+  private doubleConsume(tokenId: string): EligibilityConsumedError {
+    feeEligibilityDoubleConsumeRejectedTotal.inc();
+    logger.warn({ tokenId }, "fee_eligibility_double_consume_rejected");
+    return new EligibilityConsumedError(tokenId);
+  }
+
+  /** Run an audit write without letting a Postgres outage undo a Redis decision. */
+  private async audit(tokenId: string, write: () => Promise<void>): Promise<void> {
+    try {
+      await write();
+    } catch (err) {
+      logger.error({ err, tokenId }, "fee_eligibility_audit_write_failed");
+    }
   }
 }
 
