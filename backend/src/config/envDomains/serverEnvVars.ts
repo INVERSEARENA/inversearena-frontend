@@ -32,5 +32,11 @@ export const serverEnvVars = {
     section: "Server",
     description: "Sentry DSN for error reporting. Leave unset to disable.",
     schema: url,
-  }
+  },
+  WEBHOOK_ALLOWED_PORTS: {
+    section: "Webhooks",
+    description: "Comma-separated ports that outbound webhook subscriptions may use (#1881).",
+    default: "443,8443",
+    schema: csv(int(1, 65_535), "ports"),
+  },
 } satisfies Record<string, EnvVarSpec>;

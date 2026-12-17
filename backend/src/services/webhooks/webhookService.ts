@@ -1,6 +1,15 @@
 import { createHmac } from "crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { apiError } from "../../utils/apiError";
 import { logger } from "../../utils/logger";
+import { webhookSsrfBlockedTotal } from "../../utils/metrics";
+import {
+  assertPublicDestination,
+  DestinationUnresolvedError,
+  fetchPinned,
+  ForbiddenDestinationError,
+  type DestinationOptions,
+} from "../../utils/netGuard";
 
 export interface WebhookPayload {
   id: string;
@@ -18,33 +27,18 @@ export interface SignedWebhookEnvelope {
 const FAILURE_THRESHOLD = 10; // Auto-disable after 10 consecutive failures
 const MAX_PAYLOAD_SIZE = 1_024 * 256; // 256 KB
 const TIMEOUT_MS = 5_000; // 5 second timeout per delivery
-const PRIVATE_IP_PATTERNS = [
-  /^127\./,
-  /^localhost$/i,
-  /^192\.168\./,
-  /^10\./,
-  /^172\.(1[6-9]|2[0-9]|3[01])\./,
-  /^::1$/,
-  /^\[::1\]$/,
-];
+
+interface DeliveryAttempt {
+  httpStatus: number | null;
+  responseTime: number;
+  error: string | null;
+}
 
 export class WebhookService {
-  constructor(private readonly prisma: PrismaClient) {}
-
-  /**
-   * Validate webhook URL for SSRF: reject private IPs, localhost, etc.
-   */
-  isUrlAllowed(urlString: string): boolean {
-    try {
-      const url = new URL(urlString);
-      const hostname = url.hostname;
-
-      // Reject private IP patterns
-      return !PRIVATE_IP_PATTERNS.some((pattern) => pattern.test(hostname));
-    } catch {
-      return false;
-    }
-  }
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly destinationOptions: DestinationOptions = {},
+  ) {}
 
   /**
    * Register a new webhook subscription.
@@ -54,8 +48,15 @@ export class WebhookService {
     secret: string;
     eventFilters?: string[];
   }): Promise<{ id: string }> {
-    if (!this.isUrlAllowed(input.url)) {
-      throw new Error("Webhook URL fails SSRF validation (private IP or localhost)");
+    try {
+      await assertPublicDestination(input.url, this.destinationOptions);
+    } catch (err) {
+      if (err instanceof ForbiddenDestinationError || err instanceof DestinationUnresolvedError) {
+        throw apiError(400, "WEBHOOK_URL_FORBIDDEN", "Webhook URL is not an allowed public destination", {
+          reason: err.message,
+        });
+      }
+      throw err;
     }
 
     const subscription = await this.prisma.webhookSubscription.create({
@@ -207,41 +208,8 @@ export class WebhookService {
   ): Promise<void> {
     const idempotencyKey = `${subscriptionId}:${outboxEventId}`;
     const signature = this.createSignature(payload, secret);
-    const envelope: SignedWebhookEnvelope = { payload, signature };
 
-    // Attempt delivery
-    let httpStatus: number | null = null;
-    let responseTime: number | null = null;
-    let error: string | null = null;
-    const startTime = Date.now();
-
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
-      const response = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Webhook-Signature": signature,
-          "X-Webhook-Id": outboxEventId,
-          "X-Webhook-Timestamp": payload.timestamp,
-        },
-        body: JSON.stringify(envelope),
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeout);
-      responseTime = Date.now() - startTime;
-      httpStatus = response.status;
-
-      if (response.status >= 400) {
-        error = `HTTP ${response.status}`;
-      }
-    } catch (err) {
-      responseTime = Date.now() - startTime;
-      error = err instanceof Error ? err.message : String(err);
-    }
+    const { httpStatus, responseTime, error } = await this.send(url, payload, signature);
 
     // Log delivery attempt
     const status = error ? "failed" : "delivered";
@@ -261,6 +229,49 @@ export class WebhookService {
     } else {
       await this.recordSuccess(subscriptionId);
     }
+  }
+
+  /**
+   * POST one signed payload. The destination is resolved and validated again
+   * on every attempt, because DNS may have changed since registration (#1881).
+   * Never throws: failures are returned for the delivery log.
+   */
+  private async send(
+    url: string,
+    payload: WebhookPayload,
+    signature: string,
+    extraHeaders: Record<string, string> = {},
+  ): Promise<DeliveryAttempt> {
+    const envelope: SignedWebhookEnvelope = { payload, signature };
+    const startTime = Date.now();
+    let httpStatus: number | null = null;
+    let error: string | null = null;
+
+    try {
+      const destination = await assertPublicDestination(url, this.destinationOptions);
+      httpStatus = await fetchPinned(destination, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Webhook-Signature": signature,
+          "X-Webhook-Id": payload.id,
+          "X-Webhook-Timestamp": payload.timestamp,
+          ...extraHeaders,
+        },
+        body: JSON.stringify(envelope),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (httpStatus >= 400) error = `HTTP ${httpStatus}`;
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+      if (err instanceof ForbiddenDestinationError) {
+        httpStatus = err.httpStatus;
+        webhookSsrfBlockedTotal.inc({ reason: err.reason });
+        logger.warn({ outboxEventId: payload.id, reason: err.reason }, "Webhook delivery blocked");
+      }
+    }
+
+    return { httpStatus, responseTime: Date.now() - startTime, error };
   }
 
   /**
@@ -403,41 +414,10 @@ export class WebhookService {
 
     const replayIdempotencyKey = `${subscriptionId}:${outboxEventId}:replay-${Date.now()}`;
     const signature = this.createSignature(payload, subscription.secret);
-    const envelope: SignedWebhookEnvelope = { payload, signature };
 
-    let httpStatus: number | null = null;
-    let responseTime: number | null = null;
-    let error: string | null = null;
-    const startTime = Date.now();
-
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
-      const response = await fetch(subscription.url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Webhook-Signature": signature,
-          "X-Webhook-Id": outboxEventId,
-          "X-Webhook-Timestamp": payload.timestamp,
-          "X-Webhook-Replay": "true",
-        },
-        body: JSON.stringify(envelope),
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeout);
-      responseTime = Date.now() - startTime;
-      httpStatus = response.status;
-
-      if (response.status >= 400) {
-        error = `HTTP ${response.status}`;
-      }
-    } catch (err) {
-      responseTime = Date.now() - startTime;
-      error = err instanceof Error ? err.message : String(err);
-    }
+    const { httpStatus, responseTime, error } = await this.send(subscription.url, payload, signature, {
+      "X-Webhook-Replay": "true",
+    });
 
     // Log replay attempt
     const status = error ? "failed" : "delivered";
@@ -453,7 +433,7 @@ export class WebhookService {
 
     return {
       delivered: !error,
-      error,
+      ...(error && { error }),
     };
   }
 }
