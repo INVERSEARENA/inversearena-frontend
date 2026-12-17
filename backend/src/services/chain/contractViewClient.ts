@@ -180,7 +180,8 @@ export class ContractViewClient {
     args: ViewArgs = [],
   ): Promise<ViewObservation<unknown>> {
     const config = getStellarConfig();
-    if (!assertAllowedRpcUrl(config.sorobanRpcUrl)) {
+    // Every URL, not just the primary: the pool can fail over to any of them.
+    if (!config.sorobanRpcUrls.every((url) => assertAllowedRpcUrl(url))) {
       throw new OnChainReadError(fn, contractId, "RPC_URL_NOT_ALLOWED");
     }
     const scArgs = typeof args === "function" ? args() : args;

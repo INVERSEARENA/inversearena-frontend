@@ -1,5 +1,6 @@
 /** ContractViewClient plumbing: errors, metrics, coalescing, cancellation (#1930). */
 import { Account, nativeToScVal, type rpc } from "@stellar/stellar-sdk";
+import * as stellarConfig from "../../src/config/stellarConfig";
 import { onChainReadOutcomesTotal } from "../../src/metrics/domains/soroban.metrics";
 import { createChainReaders } from "../../src/services/chain";
 import {
@@ -63,6 +64,27 @@ describe("call", () => {
       { function: "g", outcome: "unavailable", retryable: "false", value: 1 },
     ]);
   });
+});
+
+it("refuses to read when a failover RPC URL is off the allowlist", async () => {
+  const config = stellarConfig.getStellarConfig();
+  const getConfig = jest.spyOn(stellarConfig, "getStellarConfig").mockReturnValue({
+    ...config,
+    sorobanRpcUrls: [config.sorobanRpcUrl, "https://unlisted.example"],
+  });
+  const allowed = jest
+    .spyOn(stellarConfig, "assertAllowedRpcUrl")
+    .mockImplementation((url) => url === config.sorobanRpcUrl);
+  try {
+    const rpc = rpcReturning(1);
+    await expect(new ContractViewClient(rpc).call(CONTRACT, "f", [], Number)).rejects.toThrow(
+      "RPC_URL_NOT_ALLOWED",
+    );
+    expect(rpc.getAccount).not.toHaveBeenCalled();
+  } finally {
+    getConfig.mockRestore();
+    allowed.mockRestore();
+  }
 });
 
 describe("ledger clock", () => {
