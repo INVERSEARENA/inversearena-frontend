@@ -14,6 +14,8 @@ import { AliasManager } from "./AliasManager";
 // Issue #1571 — Web Push opt-in for round-phase alerts
 import { PushSubscribeButton } from "@/features/notifications";
 import StakingPositionPanel from "@/features/staking/components/StakingPositionPanel";
+// Issue #1902 — responsible-play limits; #1903 — jackpot awards with payout status.
+import { PlayerLimitsSettings, JackpotAwardsPanel } from "@/features/profile";
 
 const truncateAddress = (address: string) => {
   if (!address) return "";
@@ -353,6 +355,18 @@ export default function ProfilePage() {
       <section className="space-y-4">
         <h3 className="text-sm font-bold tracking-[0.2em] text-zinc-400 uppercase">STAKING.CFG</h3>
         <StakingPositionPanel />
+      </section>
+
+      {/* Responsible-Play Limits Section (#1902) */}
+      <section className="space-y-4">
+        <h3 className="text-sm font-bold tracking-[0.2em] text-zinc-400 uppercase">LIMITS.CFG</h3>
+        <PlayerLimitsSettings />
+      </section>
+
+      {/* Jackpot Awards Section (#1903) */}
+      <section className="space-y-4">
+        <h3 className="text-sm font-bold tracking-[0.2em] text-zinc-400 uppercase">JACKPOT.LOG</h3>
+        <JackpotAwardsPanel />
       </section>
 
       {/* Preferences Section */}

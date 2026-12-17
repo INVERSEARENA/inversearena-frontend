@@ -15,8 +15,9 @@ use soroban_sdk::{
 };
 use storage::RouterStorage;
 use types::{
-    FeeRouterError, MAX_STAKING_SHARE_BPS, MIN_FLUSH_AMOUNT, STAKING_SHARE_TIMELOCK_SECS,
-    PendingShareChange,
+    FeeRouterError, MAX_STAKING_SHARE_BPS, MIN_FLUSH_AMOUNT, PendingDestinationShare,
+    PendingShareChange, SplitDestination, JACKPOT_SHARE_TIMELOCK_SECS, RESERVE_SHARE_TIMELOCK_SECS,
+    STAKING_SHARE_TIMELOCK_SECS,
 };
 
 /// Fee router contract ABI/storage version.
@@ -160,6 +161,48 @@ impl FeeRouterContract {
         let treasury_addr = RouterStorage::load_treasury(&env)?;
         let share_bps = RouterStorage::load_staking_share_bps(&env);
 
+        // ── Split destinations (#1901 reserve, #1903 jackpot) ────────────────
+        // Reserve and jackpot slices apply to every flushed token: both
+        // destinations accumulate their own per-token balance on-chain. An
+        // unset destination with a non-zero share defers the whole flush
+        // (`DestinationNotSet`) instead of silently re-routing the slice to
+        // the treasury — the balance is preserved for a configured retry.
+        let reserve_share_bps = RouterStorage::load_destination_share(
+            &env,
+            storage::DataKey::ReserveShareBps,
+        );
+        let jackpot_share_bps = RouterStorage::load_destination_share(
+            &env,
+            storage::DataKey::JackpotShareBps,
+        );
+        let reserve_addr =
+            RouterStorage::load_destination(&env, storage::DataKey::ReserveContract);
+        let jackpot_addr =
+            RouterStorage::load_destination(&env, storage::DataKey::JackpotContract);
+        if reserve_share_bps > 0 && reserve_addr.is_none() {
+            return Err(FeeRouterError::DestinationNotSet);
+        }
+        if jackpot_share_bps > 0 && jackpot_addr.is_none() {
+            return Err(FeeRouterError::DestinationNotSet);
+        }
+
+        // Conservation guard: the three governed slices can never sum to more
+        // than one whole flush, so the treasury remainder is always >= 0.
+        if u64::from(share_bps) + u64::from(reserve_share_bps) + u64::from(jackpot_share_bps)
+            > u64::from(MAX_STAKING_SHARE_BPS)
+        {
+            return Err(FeeRouterError::InvalidSplitBps);
+        }
+
+        let slice = |bps: u32| -> Result<i128, FeeRouterError> {
+            (total as i128)
+                .checked_mul(bps as i128)
+                .and_then(|v| v.checked_div(MAX_STAKING_SHARE_BPS as i128))
+                .ok_or(FeeRouterError::ArithmeticOverflow)
+        };
+        let reserve_amount = slice(reserve_share_bps)?;
+        let jackpot_amount = slice(jackpot_share_bps)?;
+
         let staking_client = StakingClient::new(&env, &staking_contract_addr);
 
         // Determine whether this token is the staking token.  Only the staking
@@ -214,10 +257,15 @@ impl FeeRouterContract {
                 .ok_or(FeeRouterError::ArithmeticOverflow)?;
             treasury_amount = total
                 .checked_sub(staking_amount)
+                .and_then(|v| v.checked_sub(reserve_amount))
+                .and_then(|v| v.checked_sub(jackpot_amount))
                 .ok_or(FeeRouterError::ArithmeticOverflow)?;
         } else {
             staking_amount = 0;
-            treasury_amount = total;
+            treasury_amount = total
+                .checked_sub(reserve_amount)
+                .and_then(|v| v.checked_sub(jackpot_amount))
+                .ok_or(FeeRouterError::ArithmeticOverflow)?;
         }
 
         // Zero the balance before making external calls (checks-effects-interactions).
@@ -257,9 +305,36 @@ impl FeeRouterContract {
             );
         }
 
+        // Route reserve share (#1901): a plain transfer funds the reserve
+        // contract's own token balance, which `cover` spends arena by arena.
+        if reserve_amount > 0 {
+            token_client.transfer(
+                &env.current_contract_address(),
+                &reserve_addr.unwrap(),
+                &reserve_amount,
+            );
+        }
+
+        // Route jackpot share (#1903): funds the on-chain balance the award
+        // payout worker reconciles against.
+        if jackpot_amount > 0 {
+            token_client.transfer(
+                &env.current_contract_address(),
+                &jackpot_addr.unwrap(),
+                &jackpot_amount,
+            );
+        }
+
         env.events().publish(
             (symbol_short!("FEE_FLSH"),),
-            (token, total, staking_amount, treasury_amount),
+            (
+                token,
+                total,
+                staking_amount,
+                reserve_amount,
+                jackpot_amount,
+                treasury_amount,
+            ),
         );
         Ok(())
     }
@@ -344,6 +419,152 @@ impl FeeRouterContract {
         Ok(())
     }
 
+    // ── Governance: split destinations (#1901, #1903) ──────────────────────
+
+    /// Register the shortfall-reserve contract (admin only, #1901).
+    ///
+    /// Address changes take effect immediately — they only ever move where an
+    /// already-governed slice is delivered, never how large the slice is.
+    pub fn set_reserve(env: Env, reserve: Address) -> Result<(), FeeRouterError> {
+        Self::require_admin(&env)?;
+        RouterStorage::save_destination(
+            &env,
+            storage::DataKey::ReserveContract,
+            &reserve,
+        );
+        env.events().publish((symbol_short!("RSV_SET"),), reserve);
+        Ok(())
+    }
+
+    /// Register the on-chain jackpot funding destination (admin only, #1903).
+    pub fn set_jackpot(env: Env, jackpot: Address) -> Result<(), FeeRouterError> {
+        Self::require_admin(&env)?;
+        RouterStorage::save_destination(
+            &env,
+            storage::DataKey::JackpotContract,
+            &jackpot,
+        );
+        env.events().publish((symbol_short!("JP_SET"),), jackpot);
+        Ok(())
+    }
+
+    /// Propose a new fee share for a split destination (admin only).
+    ///
+    /// The change takes effect only after `commit_destination_share`, once the
+    /// destination's timelock has elapsed, mirroring the staking-share path.
+    pub fn propose_destination_share(
+        env: Env,
+        destination: SplitDestination,
+        new_bps: u32,
+    ) -> Result<(), FeeRouterError> {
+        Self::require_admin(&env)?;
+        if new_bps > MAX_STAKING_SHARE_BPS {
+            return Err(FeeRouterError::InvalidShareBps);
+        }
+
+        let (pending_key, timelock) = match destination {
+            SplitDestination::Reserve => (
+                storage::DataKey::PendingReserveShare,
+                RESERVE_SHARE_TIMELOCK_SECS,
+            ),
+            SplitDestination::Jackpot => (
+                storage::DataKey::PendingJackpotShare,
+                JACKPOT_SHARE_TIMELOCK_SECS,
+            ),
+        };
+
+        let execute_after = env
+            .ledger()
+            .timestamp()
+            .checked_add(timelock)
+            .ok_or(FeeRouterError::ArithmeticOverflow)?;
+
+        let change = PendingDestinationShare {
+            destination,
+            new_bps,
+            execute_after,
+        };
+        RouterStorage::save_pending_destination_share(&env, pending_key, &change);
+
+        env.events()
+            .publish((symbol_short!("DSH_PRO"),), change.clone());
+        Ok(())
+    }
+
+    /// Commit a pending destination share change after its timelock.
+    ///
+    /// Callable by anyone once the timelock has elapsed. Re-checks the whole
+    /// split against `InvalidSplitBps` so no combination of individually valid
+    /// proposals can route more than 100% of a flush.
+    pub fn commit_destination_share(env: Env) -> Result<(), FeeRouterError> {
+        let reserve_key = storage::DataKey::PendingReserveShare;
+        let jackpot_key = storage::DataKey::PendingJackpotShare;
+        let change = RouterStorage::load_pending_destination_share(&env, reserve_key)
+            .or_else(|| RouterStorage::load_pending_destination_share(&env, jackpot_key))
+            .ok_or(FeeRouterError::NoPendingDestinationShare)?;
+
+        if env.ledger().timestamp() < change.execute_after {
+            return Err(FeeRouterError::TimelockNotExpired);
+        }
+
+        let staking_bps = RouterStorage::load_staking_share_bps(&env);
+        let reserve_bps = RouterStorage::load_destination_share(
+            &env,
+            storage::DataKey::ReserveShareBps,
+        );
+        let jackpot_bps = RouterStorage::load_destination_share(
+            &env,
+            storage::DataKey::JackpotShareBps,
+        );
+        let (share_key, next_reserve, next_jackpot) = match change.destination {
+            SplitDestination::Reserve => (
+                storage::DataKey::ReserveShareBps,
+                change.new_bps,
+                jackpot_bps,
+            ),
+            SplitDestination::Jackpot => (
+                storage::DataKey::JackpotShareBps,
+                reserve_bps,
+                change.new_bps,
+            ),
+        };
+        if u64::from(staking_bps) + u64::from(next_reserve) + u64::from(next_jackpot)
+            > u64::from(MAX_STAKING_SHARE_BPS)
+        {
+            return Err(FeeRouterError::InvalidSplitBps);
+        }
+
+        RouterStorage::save_destination_share(&env, share_key, change.new_bps);
+        match change.destination {
+            SplitDestination::Reserve => {
+                RouterStorage::delete_pending_destination_share(&env, reserve_key)
+            }
+            SplitDestination::Jackpot => {
+                RouterStorage::delete_pending_destination_share(&env, jackpot_key)
+            }
+        }
+
+        env.events()
+            .publish((symbol_short!("DSH_SET"),), (change.destination, change.new_bps));
+        Ok(())
+    }
+
+    /// Cancel a pending destination share change (admin only).
+    pub fn cancel_destination_share(env: Env) -> Result<(), FeeRouterError> {
+        Self::require_admin(&env)?;
+        let reserve_key = storage::DataKey::PendingReserveShare;
+        let jackpot_key = storage::DataKey::PendingJackpotShare;
+        let found = RouterStorage::load_pending_destination_share(&env, reserve_key).is_some()
+            || RouterStorage::load_pending_destination_share(&env, jackpot_key).is_some();
+        if !found {
+            return Err(FeeRouterError::NoPendingDestinationShare);
+        }
+        RouterStorage::delete_pending_destination_share(&env, reserve_key);
+        RouterStorage::delete_pending_destination_share(&env, jackpot_key);
+        env.events().publish((symbol_short!("DSH_CNC"),), ());
+        Ok(())
+    }
+
     // ── Admin two-step transfer ────────────────────────────────────────────────
 
     /// Propose a new admin (admin only).  The proposed address must call
@@ -385,6 +606,32 @@ impl FeeRouterContract {
 
     pub fn staking_share_bps(env: Env) -> u32 {
         RouterStorage::load_staking_share_bps(&env)
+    }
+
+    pub fn reserve(env: Env) -> Option<Address> {
+        RouterStorage::load_destination(&env, storage::DataKey::ReserveContract)
+    }
+
+    pub fn jackpot(env: Env) -> Option<Address> {
+        RouterStorage::load_destination(&env, storage::DataKey::JackpotContract)
+    }
+
+    pub fn reserve_share_bps(env: Env) -> u32 {
+        RouterStorage::load_destination_share(&env, storage::DataKey::ReserveShareBps)
+    }
+
+    pub fn jackpot_share_bps(env: Env) -> u32 {
+        RouterStorage::load_destination_share(&env, storage::DataKey::JackpotShareBps)
+    }
+
+    pub fn pending_destination_share(env: Env) -> Option<PendingDestinationShare> {
+        RouterStorage::load_pending_destination_share(&env, storage::DataKey::PendingReserveShare)
+            .or_else(|| {
+                RouterStorage::load_pending_destination_share(
+                    &env,
+                    storage::DataKey::PendingJackpotShare,
+                )
+            })
     }
 
     pub fn pending_share_change(env: Env) -> Option<PendingShareChange> {

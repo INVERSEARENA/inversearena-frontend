@@ -7,7 +7,10 @@ use soroban_sdk::{
     token::{Client as TokenClient, StellarAssetClient},
 };
 use crate::storage::{DataKey, PERSISTENT_TTL_EXTEND_TO, PERSISTENT_TTL_THRESHOLD};
-use crate::types::{FeeRouterError, MAX_STAKING_SHARE_BPS, MIN_FLUSH_AMOUNT, STAKING_SHARE_TIMELOCK_SECS};
+use crate::types::{
+    FeeRouterError, MAX_STAKING_SHARE_BPS, MIN_FLUSH_AMOUNT, SplitDestination,
+    JACKPOT_SHARE_TIMELOCK_SECS, RESERVE_SHARE_TIMELOCK_SECS, STAKING_SHARE_TIMELOCK_SECS,
+};
 
 // ─── Minimal staking mock ─────────────────────────────────────────────────────
 
@@ -392,4 +395,106 @@ fn test_set_staking_contract_updates_address() {
     let new_staking = Address::generate(&f.env);
     f.router.set_staking_contract(&new_staking);
     assert_eq!(f.router.staking_contract(), new_staking);
+}
+
+// ─── Split destinations: reserve (#1901) and jackpot (#1903) ─────────────────
+
+#[test]
+fn test_flush_routes_reserve_and_jackpot_slices_with_conservation() {
+    let f = TestFixture::new(5_000); // 50% staking
+    let reserve = Address::generate(&f.env);
+    let jackpot = Address::generate(&f.env);
+
+    f.router.set_reserve(&reserve);
+    f.router.set_jackpot(&jackpot);
+
+    // Propose destination shares, then commit after the timelock.
+    f.router.propose_destination_share(&SplitDestination::Reserve, &2_000u32);
+    f.router.propose_destination_share(&SplitDestination::Jackpot, &1_000u32);
+    let too_soon = f.router.try_commit_destination_share();
+    assert_eq!(too_soon, Err(Ok(FeeRouterError::TimelockNotExpired)));
+
+    f.env.ledger().with_mut(|l| {
+        l.timestamp += RESERVE_SHARE_TIMELOCK_SECS + 1;
+    });
+    f.router.commit_destination_share();
+    // Commit applies one destination per call; commit the jackpot proposal too.
+    f.router.commit_destination_share();
+
+    assert_eq!(f.router.reserve_share_bps(), 2_000u32);
+    assert_eq!(f.router.jackpot_share_bps(), 1_000u32);
+
+    let amount = 2_000_000i128;
+    f.router.receive_fees(&f.user, &f.token.address, &amount);
+
+    let treasury_before = f.token.balance(&f.treasury);
+    let reserve_before = f.token.balance(&reserve);
+    let jackpot_before = f.token.balance(&jackpot);
+    let staking_before = f.staking.total_rewards_received();
+
+    f.router.flush(&f.token.address);
+
+    let expected_staking = amount * 5_000 / 10_000;
+    let expected_reserve = amount * 2_000 / 10_000;
+    let expected_jackpot = amount * 1_000 / 10_000;
+    let expected_treasury = amount - expected_staking - expected_reserve - expected_jackpot;
+
+    assert_eq!(f.token.balance(&reserve) - reserve_before, expected_reserve);
+    assert_eq!(f.token.balance(&jackpot) - jackpot_before, expected_jackpot);
+    assert_eq!(f.token.balance(&f.treasury) - treasury_before, expected_treasury);
+    assert_eq!(f.staking.total_rewards_received() - staking_before, expected_staking);
+
+    // Conservation: the four destinations account for the whole flush.
+    assert_eq!(
+        expected_staking + expected_reserve + expected_jackpot + expected_treasury,
+        amount
+    );
+    assert_eq!(f.router.accumulated_balance(&f.token.address), 0);
+}
+
+#[test]
+fn test_flush_with_unset_reserve_destination_defers() {
+    let f = TestFixture::new(0);
+    // A non-zero reserve share without a configured address must defer the
+    // flush (balance preserved) instead of re-routing the slice to treasury.
+    f.router.propose_destination_share(&SplitDestination::Reserve, &2_000u32);
+    f.env.ledger().with_mut(|l| {
+        l.timestamp += RESERVE_SHARE_TIMELOCK_SECS + 1;
+    });
+    f.router.commit_destination_share();
+
+    let amount = 2_000_000i128;
+    f.router.receive_fees(&f.user, &f.token.address, &amount);
+
+    let result = f.router.try_flush(&f.token.address);
+    assert_eq!(result, Err(Ok(FeeRouterError::DestinationNotSet)));
+    assert_eq!(f.router.accumulated_balance(&f.token.address), amount);
+}
+
+#[test]
+fn test_commit_destination_share_rejects_split_over_one_hundred_percent() {
+    let f = TestFixture::new(9_500);
+    f.router.set_reserve(&Address::generate(&f.env));
+    f.router.set_jackpot(&Address::generate(&f.env));
+
+    f.router.propose_destination_share(&SplitDestination::Jackpot, &1_000u32);
+    f.env.ledger().with_mut(|l| {
+        l.timestamp += JACKPOT_SHARE_TIMELOCK_SECS + 1;
+    });
+
+    // 9_500 staking + 1_000 jackpot > 10_000: conservation guard fires and
+    // the pending change stays uncommitted.
+    let result = f.router.try_commit_destination_share();
+    assert_eq!(result, Err(Ok(FeeRouterError::InvalidSplitBps)));
+    assert_eq!(f.router.jackpot_share_bps(), 0u32);
+    assert!(f.router.pending_destination_share().is_some());
+}
+
+#[test]
+fn test_cancel_destination_share() {
+    let f = TestFixture::new(5_000);
+    f.router.propose_destination_share(&SplitDestination::Reserve, &2_000u32);
+    f.router.cancel_destination_share();
+    assert!(f.router.pending_destination_share().is_none());
+    assert_eq!(f.router.reserve_share_bps(), 0u32);
 }

@@ -127,5 +127,46 @@ export const workerEnvVars = {
     description: "Vault coverage check interval in milliseconds.",
     default: "60000",
     schema: int(1),
+  },
+  VAULT_COVER_PER_ARENA_CAP_ATOMIC: {
+    section: "Workers",
+    description:
+      "Lifetime reserve-cover cap per arena, in stake-token atomic units (#1901). Mirrors the on-chain reserve cap; zero disables cover proposals.",
+    default: "0",
+    schema: text,
+  },
+  VAULT_COVER_PER_DAY_CAP_ATOMIC: {
+    section: "Workers",
+    description:
+      "Per-UTC-day reserve-cover cap across all arenas, in stake-token atomic units (#1901). Zero disables the day clamp in proposals.",
+    default: "0",
+    schema: text,
+  },
+  JACKPOT_AWARD_WORKER_INTERVAL_MS: {
+    section: "Workers",
+    description:
+      "Interval between jackpot award payout batches (#1903). Awards stay pending until funded, so a long interval never loses them.",
+    default: "60000",
+    schema: int(1),
+  },
+  JACKPOT_AWARD_BATCH_LIMIT: {
+    section: "Workers",
+    description: "Maximum jackpot awards claimed per payout batch (#1903).",
+    default: "25",
+    schema: int(1),
+  },
+  JACKPOT_DAILY_CAP_ATOMIC: {
+    section: "Workers",
+    description:
+      "Daily cap on jackpot award payouts, in stake-token atomic units (#1903). Zero disables the cap.",
+    default: "0",
+    schema: text,
+  },
+  JACKPOT_MAX_PAYOUT_ATTEMPTS: {
+    section: "Workers",
+    description:
+      "Payout submission attempts before a jackpot award is marked failed and alerted (#1903).",
+    default: "3",
+    schema: int(1),
   }
 } satisfies Record<string, EnvVarSpec>;

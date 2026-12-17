@@ -574,6 +574,13 @@ pub enum ArenaError {
     /// factory that deployed it, so this means the factory is not a contract,
     /// or predates the `admin` view that #1629 added.
     NoProtocolAdmin = 50,
+
+    /// Returned by `top_up_settlement` when the amount is not positive
+    /// (#1901), or when the arena is already `Settled`/`Cancelled` or the
+    /// prize has been claimed — a top-up after settlement can never reach the
+    /// settlement pool, so accepting it would silently strand the reserve's
+    /// funds inside a finished arena.
+    InvalidSettlementTopUp = 51,
 }
 
 /// Stage of the paged `resolve_round` pipeline (#1639).

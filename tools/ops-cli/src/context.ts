@@ -20,6 +20,8 @@ export interface GlobalOptions {
   vault?: string;
   staking?: string;
   payout?: string;
+  reserve?: string;
+  feeRouter?: string;
 }
 
 export interface Context {

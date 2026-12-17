@@ -13,6 +13,7 @@ import {
 } from "@/shared/lib/stellar/path-payment-quote";
 import type { AssetDescriptor } from "@/shared/lib/stellar/stellar-asset-reader";
 import type { JoinFundingMode } from "../hooks/useJoinFlow";
+import { JoinBudgetNotice } from "./JoinBudgetNotice";
 
 interface JoinFundingPanelProps {
   sourceAssets: readonly AssetDescriptor[];
@@ -171,6 +172,9 @@ export function JoinFundingPanel({
           {error}
         </p>
       )}
+      {/* #1902: disclose the remaining responsible-play budget before the
+          join intent is signed. Backend enforcement stays authoritative. */}
+      <JoinBudgetNotice />
     </section>
   );
 }

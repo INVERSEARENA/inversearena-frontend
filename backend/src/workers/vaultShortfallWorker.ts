@@ -22,6 +22,7 @@ import { Gauge, Counter } from "prom-client";
 import { register } from "../utils/metrics";
 import { logger, reportErrorToSentry } from "../utils/logger";
 import { env } from "../config/env";
+import { AuditLogModel } from "../db/models/auditLog.model";
 
 // �"?�"? Configurable thresholds �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 
@@ -53,6 +54,14 @@ export const vaultShortfallAlertsTotal = new Counter({
   registers: [register],
 });
 
+// #1901: cover proposals the ops CLI can execute against the reserve contract.
+export const vaultShortfallCoverProposedAtomic = new Gauge({
+  name: "vault_shortfall_cover_proposed_atomic",
+  help: "Shortfall amount proposed for reserve cover, in stake-token atomic units",
+  labelNames: ["arena_id", "capped_by"],
+  registers: [register],
+});
+
 // ── Types ──────────────────────────────────────────────────────────────────────
 
 export interface VaultSolvencySnapshot {
@@ -68,6 +77,86 @@ export interface ShortfallEvent {
   arenaId: string;
   amount?: bigint;
   timestamp: Date;
+}
+
+/**
+ * A reserve-cover proposal (#1901).
+ *
+ * The worker never executes covers itself: it computes the exact amount that
+ * would make one arena's settlement pool whole, capped by the same per-arena
+ * and per-day limits the on-chain reserve enforces, and records it. Operators
+ * review the proposal and execute it through the ops CLI's `vault cover`
+ * command, which dry-runs against the contract before submitting.
+ */
+export interface ShortfallCoverProposal {
+  arenaId: string;
+  /** liabilities - balance; positive only for insolvent arenas. */
+  shortfallAtomic: string;
+  /** shortfall clamped by the per-arena and per-day caps. */
+  proposedCoverAtomic: string;
+  cappedBy: "none" | "per_arena_cap" | "per_day_cap" | "reserve_balance";
+  proposedAt: string;
+}
+
+export interface CoverCapConfig {
+  perArenaCapAtomic: bigint;
+  perDayCapAtomic: bigint;
+  /** Tracked on-chain reserve balance; proposals clamp to what is fundable. */
+  reserveBalanceAtomic?: bigint;
+}
+
+/** Cover caps from the environment; zero disables proposals, never caps them open-ended. */
+export function coverCapConfig(): CoverCapConfig {
+  return {
+    perArenaCapAtomic: BigInt(env.VAULT_COVER_PER_ARENA_CAP_ATOMIC ?? "0"),
+    perDayCapAtomic: BigInt(env.VAULT_COVER_PER_DAY_CAP_ATOMIC ?? "0"),
+  };
+}
+
+/**
+ * Propose the cover amount for one snapshot (#1901).
+ *
+ * Cap precedence: per-arena cap first (the arena's lifetime bound), then the
+ * per-day cap, then the reserve's funded balance. A shortfall arena with no
+ * caps configured still gets a proposal clamped to the shortfall itself, so
+ * the reserve contract's own guards stay the authoritative limit.
+ */
+export function proposeCoverAmount(
+  snapshot: VaultSolvencySnapshot,
+  caps: CoverCapConfig = coverCapConfig(),
+  coveredTodayAtomic: bigint = 0n,
+): ShortfallCoverProposal | null {
+  const shortfall = snapshot.liabilities - snapshot.balance;
+  if (shortfall <= 0n) return null;
+
+  let proposed = shortfall;
+  let cappedBy: ShortfallCoverProposal["cappedBy"] = "none";
+  if (caps.perArenaCapAtomic > 0n && proposed > caps.perArenaCapAtomic) {
+    proposed = caps.perArenaCapAtomic;
+    cappedBy = "per_arena_cap";
+  }
+  if (caps.perDayCapAtomic > 0n) {
+    const dayHeadroom = caps.perDayCapAtomic - coveredTodayAtomic;
+    if (proposed > dayHeadroom) {
+      proposed = dayHeadroom > 0n ? dayHeadroom : 0n;
+      cappedBy = "per_day_cap";
+    }
+  }
+  if (
+    caps.reserveBalanceAtomic !== undefined &&
+    proposed > caps.reserveBalanceAtomic
+  ) {
+    proposed = caps.reserveBalanceAtomic > 0n ? caps.reserveBalanceAtomic : 0n;
+    cappedBy = "reserve_balance";
+  }
+
+  return {
+    arenaId: snapshot.arenaId,
+    shortfallAtomic: shortfall.toString(),
+    proposedCoverAtomic: proposed.toString(),
+    cappedBy,
+    proposedAt: snapshot.checkedAt.toISOString(),
+  };
 }
 
 // ── Deduplication state ────────────────────────────────────────────────────────
@@ -135,11 +224,23 @@ export function ingestShortfallEvent(event: ShortfallEvent): void {
 
 // ── Periodic solvency check job ────────────────────────────────────────────────
 
+/** Latest cover proposal per arena, for the ops CLI runbook and the alert payload. */
+const latestCoverProposals = new Map<string, ShortfallCoverProposal>();
+
+/** Read the outstanding cover proposals (#1901). The ops CLI's `vault cover` consumes the same numbers. */
+export function getLatestCoverProposals(): ShortfallCoverProposal[] {
+  return [...latestCoverProposals.values()];
+}
+
 export class VaultShortfallWorker {
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
-    private readonly fetchSnapshots: () => Promise<VaultSolvencySnapshot[]>
+    private readonly fetchSnapshots: () => Promise<VaultSolvencySnapshot[]>,
+    private readonly readReserveState?: () => Promise<{
+      balanceAtomic: bigint;
+      coveredTodayAtomic: bigint;
+    }>,
   ) {}
 
   start(): void {
@@ -159,8 +260,46 @@ export class VaultShortfallWorker {
   async runCheck(): Promise<void> {
     try {
       const snapshots = await this.fetchSnapshots();
+      const reserveState = this.readReserveState
+        ? await this.readReserveState().catch(() => undefined)
+        : undefined;
+      const caps: CoverCapConfig = {
+        ...coverCapConfig(),
+        ...(reserveState ? { reserveBalanceAtomic: reserveState.balanceAtomic } : {}),
+      };
+      const coveredToday = reserveState?.coveredTodayAtomic ?? 0n;
+
       for (const snapshot of snapshots) {
         evaluateSolvency(snapshot);
+
+        const proposal = proposeCoverAmount(snapshot, caps, coveredToday);
+        if (!proposal) continue;
+        latestCoverProposals.set(snapshot.arenaId, proposal);
+        vaultShortfallCoverProposedAtomic.set(
+          { arena_id: snapshot.arenaId, capped_by: proposal.cappedBy },
+          Number(proposal.proposedCoverAtomic),
+        );
+        // Every proposal is auditable: the reserve contract emits its own
+        // COVER event at execution time, so the pair is fully traceable.
+        await AuditLogModel.create({
+          adminId: "vaultShortfallWorker",
+          actor: { type: "system", id: "vaultShortfallWorker" },
+          action: "VAULT_SHORTFALL_COVER_PROPOSED",
+          resourceType: "arena",
+          resourceId: snapshot.arenaId,
+          status: "success",
+          metadata: {
+            shortfallAtomic: proposal.shortfallAtomic,
+            proposedCoverAtomic: proposal.proposedCoverAtomic,
+            cappedBy: proposal.cappedBy,
+            coverageRatio: snapshot.coverageRatio,
+          },
+        }).catch((error: unknown) => {
+          logger.error(
+            { arenaId: snapshot.arenaId, error },
+            "VaultShortfallWorker: failed to audit-log cover proposal",
+          );
+        });
       }
       logger.debug({ count: snapshots.length }, "VaultShortfallWorker: solvency check complete");
     } catch (err) {

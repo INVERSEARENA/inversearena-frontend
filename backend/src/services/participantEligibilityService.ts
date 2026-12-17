@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import type { PlayerStatusReader } from "./playerStatus";
 import type { OnChainReadResult } from "../types/onChainRead";
 import { getConfiguredNetwork } from "../config/network";
+import { PlayerLimitError, playerLimitsService } from "./playerLimitsService";
 
 const ELIGIBILITY_SNAPSHOT_TTL_MS = 10_000;
 const MAX_ELIGIBILITY_SNAPSHOTS = 5_000;
@@ -33,6 +34,15 @@ export interface EligibilityError {
   code: string;
   message: string;
   severity: "error" | "warning";
+  /** #1902: typed details for LIMIT_EXCEEDED (window, asset, amounts). */
+  details?: unknown;
+}
+
+/** Optional responsible-play context supplied by authenticated join routes. */
+export interface EligibilityLimitContext {
+  userId: string;
+  asset: string;
+  amountAtomic: string;
 }
 
 export class ParticipantEligibilityService {
@@ -67,6 +77,7 @@ export class ParticipantEligibilityService {
     playerWallet: string,
     playerBalance: number,
     balanceAsset: "USDC" | "XLM" | "EURC",
+    limitContext?: EligibilityLimitContext,
   ): Promise<EligibilityCheckResult> {
     const errors: EligibilityError[] = [];
     const warnings: string[] = [];
@@ -217,6 +228,38 @@ export class ParticipantEligibilityService {
       warnings.push("Arena is nearly full; other players may be joining simultaneously");
     }
 
+    // Check 9 (#1902): personal responsible-play limits. A typed
+    // LIMIT_EXCEEDED error with details prevents the join intent from being
+    // issued when an authenticated user's limits would be breached.
+    if (limitContext) {
+      try {
+        const { remaining } = await playerLimitsService.assertJoinAllowed({
+          userId: limitContext.userId,
+          arenaId,
+          asset: limitContext.asset,
+          amountAtomic: BigInt(limitContext.amountAtomic),
+        });
+        const tightest = [remaining.daily, remaining.weekly, remaining.monthly]
+          .filter((value): value is string => value !== null)
+          .map(BigInt)
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))[0];
+        if (tightest !== undefined) {
+          warnings.push(`Remaining spend budget: ${tightest.toString()} atomic ${limitContext.asset}`);
+        }
+      } catch (error) {
+        if (error instanceof PlayerLimitError) {
+          errors.push({
+            code: error.code,
+            message: error.message,
+            severity: "error",
+            details: error.details,
+          });
+        } else {
+          throw error;
+        }
+      }
+    }
+
     const result: EligibilityCheckResult = {
       isEligible: errors.length === 0,
       errors,
@@ -230,7 +273,7 @@ export class ParticipantEligibilityService {
         requiredStake,
       },
     };
-    if (status && hasVerifiedBoundary && statusRead.outcome === "verified") {
+    if (status && hasVerifiedBoundary && statusRead.outcome === "verified" && errors.length === 0) {
       const expiresAtMs = Date.now() + ELIGIBILITY_SNAPSHOT_TTL_MS;
       const snapshot = {
         id: randomUUID(),
@@ -272,8 +315,9 @@ export class ParticipantEligibilityService {
     playerWallet: string,
     playerBalance: number,
     balanceAsset: "USDC" | "XLM" | "EURC",
+    limitContext?: EligibilityLimitContext,
   ): Promise<EligibilityCheckResult> {
-    return this.checkEligibility(arenaId, playerWallet, playerBalance, balanceAsset);
+    return this.checkEligibility(arenaId, playerWallet, playerBalance, balanceAsset, limitContext);
   }
 
   /**

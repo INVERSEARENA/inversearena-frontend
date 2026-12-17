@@ -94,6 +94,8 @@ stateDiagram-v2
 
 The worker uses the configured Soroban RPC client and a circuit breaker so submission failures do not cascade into the rest of the system.
 
+Two more loops share this pipeline rather than growing parallel payment paths. The jackpot award worker (#1903) claims pending `JackpotAward` rows (unique per jackpot/arena/winner, created only after verified settlement) and submits them through `paymentService` with deterministic idempotency keys, honouring the payout daily cap; awards stay `pending` with a visible reason when the funded on-chain jackpot balance is short, and move to `paid` only with a recorded tx hash. The vault shortfall worker (#1637, #1901) compares each arena's on-chain vault balance with its open payout obligations and, when coverage drops below 1, computes a reserve-cover proposal clamped by the on-chain reserve's per-arena/per-day caps and funded balance; execution stays with operators through the ops CLI's `vault cover`, which dry-runs the contract call unless `--submit` is passed.
+
 ## 5. Auth Flow
 
 The wallet auth path is handled by `backend/src/middleware/auth.ts` and the frontend wallet hook.
@@ -176,6 +178,8 @@ erDiagram
   }
 ```
 
+Responsible-play limits (#1902) add `PlayerLimits` (one row per user — shared across that user's wallets — holding daily/weekly/monthly spend maps, a concurrent-arena cap, self-exclusion until, and staged limit increases behind a cooling-off delay) and the append-only `PlayerSpendEntry` ledger keyed by `(userId, arenaId)` so join-intent retries never double-count a budget. Jackpot awards (#1903) gained a `(jackpotId, arenaId, winnerId)` unique index plus payout idempotency, destination, failure-reason and attempt columns, and jackpots carry the funded on-chain balance and its reconciliation stamp.
+
 ## 8. Frontend Layout
 
 `frontend/src` is organised by domain (#1598). Every module has one owner, and imports follow a fixed direction.
@@ -215,7 +219,9 @@ Rules, enforced by `import/no-restricted-paths` in `frontend/eslint.config.mjs`:
 - `shared/` never imports from `features/`.
 - Production code never imports `test/` or `__mocks__/`; tests may.
 
-Imports use the `@/` alias (`tsconfig.json` and Jest's `moduleNameMapper` both map it to `src/`), except for siblings in the same directory. Tests live in a `__tests__/` directory beside the module they cover. Data a production page renders in demo mode (for example `mockHome`, `mockProfile`, `mockNetworkStats`) is production code and stays in its feature or `shared/lib`; only test doubles move to `test/`.
+Imports use the `@/` alias (`tsconfig.json` and Jest's `moduleNameMapper` both map it to `src/`), except for siblings in the same directory. Tests live in a `__tests__/` directory beside the module they cover. Data a production page renders in demo mode (for example `mockHome`, `mockProfile`) is production code and stays in its feature or `shared/lib`; only test doubles move to `test/`. Network statistics are never mocked in production (#1904): `mockNetworkStats` lives in `src/test/`, the dashboard and games panels use `useNetworkStats`, and `no-restricted-imports` blocks reintroducing the mock under `app/` or `features/`.
+
+Responsible-play settings (#1902) render under the profile (`PlayerLimitsSettings`, backed by `usePlayerLimits` on the shared query cache) and the join funding panel discloses the remaining budget before a join is signed (`JoinBudgetNotice`). Jackpot awards (#1903) render in the profile (`JackpotAwardsPanel`, backed by `useJackpotAwards`) with payout status, failure reason and the payout transaction link.
 
 A module that nothing in production imports is removed unless it is recent work awaiting integration; `knip --production` lists the remainder. When adding a domain, create `features/<name>/` with the subdirectories it needs; the lint zones are derived from the directory, so no configuration changes.
 

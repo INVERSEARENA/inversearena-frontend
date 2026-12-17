@@ -47,6 +47,8 @@ export const WASM_FILES = {
   vault: "rwa_adapter.wasm",
   staking: "staking.wasm",
   payout: "payout.wasm",
+  reserve: "reserve.wasm",
+  feeRouter: "inverse_fee_router.wasm",
 } as const;
 
 export type WasmKind = keyof typeof WASM_FILES;

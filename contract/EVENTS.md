@@ -29,6 +29,7 @@ Current payload version: **1**
 | `refunded`    | `leave_arena()`, `ban_player()` (#1580, #1581) | `(amount: i128)` — topics `(refunded, player)`; emitted alongside `left`/`ban` |
 | `join_spon`   | `join_arena_for()` (#1715) | `(v, player_count: u32)` — topics `(arena, join_spon, payer, player)`; the payer is the refund destination and the player owns the seat/prizes |
 | `limits`      | `configure_player_limits()` (#1640) | `(min_players: u32, max_players: u32)` — topics `(limits)`; emitted only on success. Calls fail with `ArenaAlreadyHasPlayers` (45) once `player_count > 0`, so the event never fires for a post-join change. |
+| `topup`       | `top_up_settlement()` (#1901) | `(amount: i128, cumulative: i128, v)` — topics `(arena, topup, caller)`; the shortfall reserve (or an operator) funded the settlement pool, and `cumulative` is the arena's total accepted top-ups after this one |
 
 > Note (#1512): several rows in this table (e.g. `fee_upd`, `vault_oracle_failed`)
 > predate this table and were never added to it — pre-existing drift, not

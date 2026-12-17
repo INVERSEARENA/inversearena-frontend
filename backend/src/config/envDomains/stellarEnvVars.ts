@@ -67,6 +67,30 @@ export const stellarEnvVars = {
     description: "Staking contract. Staking endpoints report not-configured when unset.",
     schema: contractId,
   },
+  RESERVE_CONTRACT_ID: {
+    section: "Soroban / Stellar",
+    description:
+      "Shortfall-reserve contract funded by the fee router (#1901). The shortfall worker reads its funded balance and daily cover usage from it when set.",
+    schema: contractId,
+  },
+  JACKPOT_FUNDING_CONTRACT_ID: {
+    section: "Soroban / Stellar",
+    description:
+      "On-chain account or contract the fee router routes the jackpot share to (#1903). Jackpot reconciliation reads its token balance when set.",
+    schema: contractId,
+  },
+  JACKPOT_TOKEN_CONTRACT_ID: {
+    section: "Soroban / Stellar",
+    description:
+      "Stake-token contract used to read the funded on-chain jackpot balance (#1903).",
+    schema: contractId,
+  },
+  FEE_ROUTER_CONTRACT_ID: {
+    section: "Soroban / Stellar",
+    description:
+      "Fee-router contract whose flush funds the reserve and jackpot destinations (#1901, #1903).",
+    schema: contractId,
+  },
   STAKING_ASSET_DECIMALS: {
     section: "Soroban / Stellar",
     description: "Decimals of the staked asset.",
