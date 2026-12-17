@@ -93,6 +93,12 @@ pub(crate) enum DataKey {
     LastTransitionAt,
     /// Inter-round abandonment timeout snapshotted at initialization.
     InterRoundTimeout,
+    /// Cumulative accepted settlement top-ups (#1901). Funds the shortfall
+    /// reserve (or any operator) pushes into the arena so the winner is paid
+    /// from the settlement pool even when the vault returned less than the
+    /// recorded liabilities. Kept as its own accumulator so `claim` can add it
+    /// to the vault-delivered principal exactly once.
+    SettlementTopUp,
     /// Cumulative paused seconds applied to the current round deadlines.
     PausedDeadlineSeconds,
 }
@@ -1440,6 +1446,25 @@ impl ArenaStorage {
             .persistent()
             .set(&DataKey::FundsInVault, &in_vault);
         Self::extend_persistent_ttl(env, &DataKey::FundsInVault);
+    }
+
+    /// Cumulative accepted settlement top-ups (#1901).
+    pub fn load_settlement_top_up(env: &Env) -> i128 {
+        Self::extend_persistent_ttl_if_exists(env, &DataKey::SettlementTopUp);
+        env.storage()
+            .persistent()
+            .get(&DataKey::SettlementTopUp)
+            .unwrap_or(0)
+    }
+
+    /// Record an accepted settlement top-up (#1901). Called only after the
+    /// tokens have been pulled into the arena, so the accumulator never
+    /// claims funding the settlement pool does not hold.
+    pub fn save_settlement_top_up(env: &Env, cumulative: i128) {
+        env.storage()
+            .persistent()
+            .set(&DataKey::SettlementTopUp, &cumulative);
+        Self::extend_persistent_ttl(env, &DataKey::SettlementTopUp);
     }
 
     /// Return whether a state-changing entry point is already executing.

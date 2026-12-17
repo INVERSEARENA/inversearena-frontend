@@ -1,4 +1,4 @@
-use crate::types::{FeeRouterError, PendingShareChange};
+use crate::types::{FeeRouterError, PendingDestinationShare, PendingShareChange};
 use soroban_sdk::{Address, Env, IntoVal, Val, contracttype};
 
 // ─── TTL constants (matching arena/staking pattern) ──────────────────────────
@@ -22,6 +22,18 @@ pub enum DataKey {
     PendingShareChange,
     /// Accumulated token balance per token (waiting to be flushed).
     Balance(Address),
+    /// Address of the protocol shortfall-reserve contract (#1901).
+    ReserveContract,
+    /// `reserve_share_bps`: basis-points of each flush routed to the reserve.
+    ReserveShareBps,
+    /// Pending timelocked change to `ReserveShareBps` (#1901).
+    PendingReserveShare,
+    /// Address of the on-chain jackpot funding contract/account (#1903).
+    JackpotContract,
+    /// `jackpot_share_bps`: basis-points of each flush routed to the jackpot.
+    JackpotShareBps,
+    /// Pending timelocked change to `JackpotShareBps` (#1903).
+    PendingJackpotShare,
 }
 
 pub struct RouterStorage;
@@ -154,5 +166,45 @@ impl RouterStorage {
         let key = DataKey::Balance(token.clone());
         env.storage().persistent().set(&key, &amount);
         Self::extend(env, &key);
+    }
+
+    // ── split destinations: reserve (#1901) and jackpot (#1903) ─────────────
+
+    /// Destination plumbing shared by both contracts: address, share bps and
+    /// the pending timelocked share change. Absent optional values decode to
+    /// "not configured / zero share", so a pre-upgrade storage layout keeps
+    /// reading as zero slices instead of failing.
+    pub fn save_destination(env: &Env, key: DataKey, addr: &Address) {
+        env.storage().persistent().set(&key, addr);
+        Self::extend(env, &key);
+    }
+
+    pub fn load_destination(env: &Env, key: DataKey) -> Option<Address> {
+        Self::extend(env, &key);
+        env.storage().persistent().get(&key)
+    }
+
+    pub fn save_destination_share(env: &Env, key: DataKey, bps: u32) {
+        env.storage().persistent().set(&key, &bps);
+        Self::extend(env, &key);
+    }
+
+    pub fn load_destination_share(env: &Env, key: DataKey) -> u32 {
+        Self::extend(env, &key);
+        env.storage().persistent().get(&key).unwrap_or(0u32)
+    }
+
+    pub fn save_pending_destination_share(env: &Env, key: DataKey, change: &PendingDestinationShare) {
+        env.storage().persistent().set(&key, change);
+        Self::extend(env, &key);
+    }
+
+    pub fn load_pending_destination_share(env: &Env, key: DataKey) -> Option<PendingDestinationShare> {
+        Self::extend(env, &key);
+        env.storage().persistent().get(&key)
+    }
+
+    pub fn delete_pending_destination_share(env: &Env, key: DataKey) {
+        env.storage().persistent().remove(&key);
     }
 }

@@ -1,53 +1,56 @@
 "use client";
 
-import { usePolling } from "@/shared/lib/hooks/usePolling";
-import { fetchNetworkStats } from "@/shared/lib/mockNetworkStats";
+import {
+  useNetworkStats,
+} from "@/shared/lib/hooks/useNetworkStats";
 
+/**
+ * Protocol-wide metrics (#1904). Values come from the verified
+ * `/api/stats/network` endpoint via the shared query cache — no mock data.
+ */
 export function MetricsPanel() {
-    const { data: stats, status } = usePolling(fetchNetworkStats, {
-        intervalMs: 5000,
-        enabled: true,
-    });
+  const { data, status, stale, asOfLedger, refresh } = useNetworkStats();
 
-    const load = stats?.networkLoad || "low";
-    const gasPrice = stats?.gasPrice || 0;
-    const gasCurrency = stats?.gasCurrency || "GWEI";
+  const unavailable = status === "error" || !data;
+  const liveArenas = data?.liveArenas ?? 0;
+  const activePlayers = data?.activePlayers24h ?? 0;
 
-    const loadPercentage = load === "low" ? 25 : load === "medium" ? 50 : 85;
-    const loadColor =
-        load === "low" ? "bg-[#37FF1C]" : load === "medium" ? "bg-yellow-400" : "bg-[#FF0055]";
-    const loadTextColor =
-        load === "low" ? "text-[#37FF1C]" : load === "medium" ? "text-yellow-400" : "text-[#FF0055]";
+  return (
+    <div className="border-3 border-[#1c2739] bg-black/40 p-5 font-mono">
+      <div className="flex items-center justify-between text-xs">
+        <span className="font-medium tracking-wider text-zinc-500">
+          LIVE ARENAS
+        </span>
+        <span className="font-bold tracking-wider text-[#37FF1C]">
+          {status === "loading" && !data ? "..." : unavailable ? "UNAVAILABLE" : liveArenas.toLocaleString()}
+        </span>
+      </div>
 
-    return (
-        <div className="border-3 border-[#1c2739] bg-black/40 p-5 font-mono">
-            <div>
-                <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium tracking-wider text-zinc-500">
-                        NETWORK LOAD
-                    </span>
-                    <span className={`font-bold tracking-wider ${loadTextColor}`}>
-                        {status === "loading" && !stats ? "..." : load.toUpperCase()}
-                    </span>
-                </div>
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-                    <div
-                        className={`h-full rounded-full transition-all duration-500 ${loadColor}`}
-                        style={{ width: `${loadPercentage}%` }}
-                    />
-                </div>
-            </div>
+      <div className="my-4 h-px bg-white/5" />
 
-            <div className="my-4 h-px bg-white/5" />
+      <div className="flex items-center justify-between text-xs">
+        <span className="font-medium tracking-wider text-zinc-500">
+          ACTIVE PLAYERS (24H)
+        </span>
+        <span className="font-mono text-zinc-300">
+          {status === "loading" && !data ? "..." : unavailable ? "—" : activePlayers.toLocaleString()}
+        </span>
+      </div>
 
-            <div className="flex items-center justify-between text-xs">
-                <span className="font-medium tracking-wider text-zinc-500">
-                    GAS PRICE
-                </span>
-                <span className="font-mono text-zinc-300">
-                    {status === "loading" && !stats ? "..." : `${gasPrice} ${gasCurrency}`}
-                </span>
-            </div>
+      {(stale || status === "error") && (
+        <div className="mt-4 flex items-center justify-between border-t border-white/5 pt-3 text-[9px] tracking-wider">
+          <span className={stale ? "text-yellow-400" : "text-[#FF0055]"}>
+            {stale ? `STALE${asOfLedger !== null ? ` · LEDGER ${asOfLedger}` : ""}` : "DATA UNAVAILABLE"}
+          </span>
+          <button
+            type="button"
+            onClick={refresh}
+            className="uppercase text-zinc-500 transition-colors hover:text-zinc-200"
+          >
+            Retry
+          </button>
         </div>
-    );
+      )}
+    </div>
+  );
 }

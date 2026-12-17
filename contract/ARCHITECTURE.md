@@ -17,6 +17,7 @@ It is meant to help:
 | `arena` | Round lifecycle and game state | Stores round configuration, player submissions, timeout state, pause flag, admin controls, and upgrade timelock |
 | `staking` | Protocol staking | Intended to accept XLM staking deposits and track staker shares; currently still minimal in this repo |
 | `payout` | Winnings distribution | Records idempotent payout executions and exposes payout lookup helpers |
+| `reserve` | Protocol shortfall reserve | Holds a fee-funded balance and pays governed, capped `cover` top-ups into an arena's settlement pool (#1901) |
 | External token contracts | Asset movement | XLM SAC and token contracts used by frontend transaction builders for stake and pool-related flows |
 
 ## System Overview
@@ -252,6 +253,51 @@ read failure never looks like a deprecation.
   and must be followed by a manual audit of the pools that were still live.
 
 See `docs/registry-lifecycle.md` for the operator runbook.
+
+## Fee Routing And Shortfall Coverage (#1901, #1903)
+
+The fee router splits every flush of accumulated arena fees. Staking keeps its
+existing share and timelocked governance; two new destinations are funded from
+the same flush:
+
+- `reserve_share_bps` routes into the `reserve` contract (#1901).
+- `jackpot_share_bps` routes into the on-chain jackpot funding destination
+  (#1903), whose balance the backend reconciles against the jackpot ledger.
+
+Both destination shares are governed through
+`propose_destination_share`/`commit_destination_share` with a one-week timelock,
+and `commit_destination_share` re-validates the *whole* split — staking plus
+reserve plus jackpot — against 100%, so no combination of individually valid
+proposals can route more than a full flush. A flush with a non-zero destination
+share whose contract address is unset defers with `DestinationNotSet`; the
+balance is preserved rather than silently re-routed to the treasury.
+
+The `reserve` contract holds one stake token and pays `cover(caller, arena,
+amount)`:
+
+- authorization is the admin or an allow-listed keeper (`set_keeper`);
+- the arena's *cumulative* cover is capped by `per_arena_atomic`;
+- the *UTC-day* cumulative cover across all arenas is capped by
+  `per_day_atomic`;
+- the reserve must actually hold the amount (`InsufficientBalance` otherwise —
+  an under-funded reserve never creates an on-chain obligation).
+
+Every state change emits an event (`INIT`, `DEPOSIT`, `COVER`, `CAPS_SET`,
+`KEEPER`, `WITHDRAW`, admin transfers), so the event stream alone reconstructs
+who covered which arena, for how much, and under which caps. The backend's
+vault shortfall worker detects insolvency (#1637), computes a cover proposal
+clamped by the same caps plus the reserve's funded balance, audit-logs it, and
+operators execute it with the ops CLI's `vault cover` — a dry-run simulation
+unless `--submit` is passed.
+
+On the arena side, `top_up_settlement(caller, amount)` pulls the stake token
+into the arena and records it in a cumulative settlement accumulator. `claim`
+pays vault-delivered principal and yield plus exactly that accumulator, and
+`get_settlement` includes it in `prize`, so the payout contract's cap rises
+with the cover rather than rejecting the topped-up amount. Top-ups are refused
+once the arena is `Settled`/`Cancelled` or the prize is claimed, and the
+reserve's transfer plus the arena's `topup` event pair make every covered
+shortfall auditable end to end.
 
 ## Security Review Notes
 

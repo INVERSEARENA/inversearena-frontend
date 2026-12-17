@@ -16,6 +16,15 @@ import { PaymentService } from "./services/paymentService";
 import { PaymentWorker } from "./workers/paymentWorker";
 import { ArenaBackfillWorker } from "./workers/arenaBackfillWorker";
 import { RetentionWorker } from "./workers/retentionWorker";
+import { JackpotAwardWorker } from "./workers/jackpotAwardWorker";
+import { VaultShortfallWorker } from "./workers/vaultShortfallWorker";
+import {
+  createReserveStateReaderFromEnv,
+  createVaultSolvencySnapshotProviderFromEnv,
+} from "./services/vaultSolvencyReader";
+import { createJackpotFundingAdapterFromEnv } from "./services/jackpotFundingAdapter";
+import { createJackpotPayoutSubmitter } from "./services/jackpotPayoutSubmitter";
+import { jackpotService } from "./services/jackpotService";
 import { AdminService } from "./services/adminService";
 import { AuthService } from "./services/authService";
 import { RoundService } from "./services/roundService";
@@ -178,6 +187,29 @@ async function main() {
   // triggered via POST /api/worker/retention/run (admin-gated).
   const retentionWorker = new RetentionWorker(prisma);
 
+  // #1903: reconcile the jackpot ledger with the funded on-chain balance and
+  // pay pending awards through the existing payout pipeline.
+  jackpotService.setFundingAdapter(createJackpotFundingAdapterFromEnv());
+  const jackpotAwardWorker = new JackpotAwardWorker(
+    createJackpotPayoutSubmitter(paymentService),
+  );
+  const jackpotAwardTimer = setInterval(
+    () => void jackpotAwardWorker.processBatch().catch(() => undefined),
+    Number(env.JACKPOT_AWARD_WORKER_INTERVAL_MS ?? 60_000),
+  );
+  jackpotAwardTimer.unref?.();
+
+  // #1901: the shortfall worker now proposes capped reserve-cover amounts for
+  // insolvent arenas (audit-logged and metric-exposed); ops executes them with
+  // the ops CLI's `vault cover --dry-run`. Only wired when the on-chain vault
+  // and reserve contracts are configured — without them there is no verified
+  // balance to compare liabilities against.
+  const vaultSolvencySnapshots = createVaultSolvencySnapshotProviderFromEnv(transactions);
+  const reserveStateReader = createReserveStateReaderFromEnv();
+  const vaultShortfallWorker =
+    vaultSolvencySnapshots ? new VaultShortfallWorker(vaultSolvencySnapshots, reserveStateReader ?? undefined) : null;
+  vaultShortfallWorker?.start();
+
   const app = createApp({
     paymentService,
     paymentWorker,
@@ -206,6 +238,8 @@ async function main() {
           projectionStreamSubscriber.quit(),
           closeSharedXdrDecodePool(), // #1834: drain XDR decode worker pool
         ]);
+        clearInterval(jackpotAwardTimer);
+        vaultShortfallWorker?.stop();
         stopEventLoopMonitoring(); // #1834: stop event loop monitoring
       },
     }).catch((err) => {

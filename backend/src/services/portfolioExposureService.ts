@@ -8,6 +8,7 @@
 import { PrismaClient, type Arena, type Round, type Pool } from "@prisma/client";
 import { readOnChainPlayerCount } from "./onChainReader";
 import { hasReadValue } from "../types/onChainRead";
+import { playerLimitsService } from "./playerLimitsService";
 
 export interface ArenaExposure {
   arenaId: string;
@@ -27,6 +28,8 @@ export interface PortfolioExposure {
   totalRealizedRewards: number;
   totalExposure: number;
   arenas: ArenaExposure[];
+  /** #1902: remaining responsible-play budget per asset (advisory here). */
+  remainingBudget?: Record<string, unknown>;
   lastUpdated: string;
 }
 
@@ -160,6 +163,22 @@ export class PortfolioExposureService {
       totalRealizedRewards += realizedRewards;
     }
 
+    // #1902: surface the remaining personal spend budget alongside exposure.
+    const remainingBudget: Record<string, unknown> = {};
+    try {
+      const limits = await playerLimitsService.getLimits(userId);
+      const assets = new Set([
+        ...Object.keys(limits.dailyLimitAtomic),
+        ...Object.keys(limits.weeklyLimitAtomic),
+        ...Object.keys(limits.monthlyLimitAtomic),
+      ]);
+      for (const asset of assets) {
+        remainingBudget[asset] = await playerLimitsService.getRemainingBudget(userId, asset);
+      }
+    } catch {
+      // Limits are advisory in this read path; exposure remains authoritative.
+    }
+
     return {
       userId,
       totalPrincipal,
@@ -167,6 +186,7 @@ export class PortfolioExposureService {
       totalRealizedRewards,
       totalExposure: totalPrincipal + totalPendingClaims,
       arenas: arenaExposures,
+      remainingBudget,
       lastUpdated: new Date().toISOString(),
     };
   }

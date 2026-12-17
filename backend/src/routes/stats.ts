@@ -1,8 +1,10 @@
 import { Router } from "express";
+import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
 import { publicCache } from "../middleware/cachePolicy";
 import { env } from "../config/env";
 import type { LandingStatsService } from "../services/landingStatsService";
+import type { NetworkStatsService } from "../services/networkStatsService";
 
 /**
  * Public landing statistics (#1626).
@@ -25,7 +27,10 @@ function landingStatsCache() {
   };
 }
 
-export function createStatsRouter(statsService: LandingStatsService): Router {
+export function createStatsRouter(
+  statsService: LandingStatsService,
+  networkStatsService?: NetworkStatsService,
+): Router {
   const router = Router();
 
   /**
@@ -38,6 +43,28 @@ export function createStatsRouter(statsService: LandingStatsService): Router {
     asyncHandler(async (_req, res) => {
       const stats = await statsService.getLandingStats();
       res.json(stats);
+    }),
+  );
+
+  /**
+   * GET /api/stats/network (#1904)
+   * Verified protocol-wide metrics for the dashboard and games panels.
+   * Public and identical for all callers; the payload carries `asOfLedger`
+   * and `stale` so clients never present cached figures as live.
+   */
+  const NetworkQuerySchema = z.object({
+    network: z.string().trim().min(1).max(128).optional(),
+  });
+
+  router.get(
+    "/network",
+    publicCache({ maxAge: 30, staleWhileRevalidate: 300, staleIfError: 600 }),
+    asyncHandler(async (req, res) => {
+      if (!networkStatsService) {
+        return res.status(404).json({ error: "Network statistics unavailable" });
+      }
+      const { network } = NetworkQuerySchema.parse(req.query);
+      res.json(await networkStatsService.getNetworkStats(network));
     }),
   );
 

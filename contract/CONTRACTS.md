@@ -41,7 +41,9 @@
 - `pub fn get_players(env: Env, page: u32) -> Vec<(Address, PlayerState)>`
 - `pub fn player_count(env: Env) -> u32`
 - `pub fn get_player_status(env: Env, player: Address) -> Result<PlayerStatus, ArenaError>` — every per-player fact for the current round in one read; `joined: false` for non-players (#1582). Includes `sponsor: Option<Address>` (#1715): `Some(payer)` for a sponsored entry, `None` for a self-funded one.
-- `pub fn get_settlement(env: Env) -> Result<Settlement, ArenaError>` — what the arena owes and to whom, for the payout contract (#1632)
+- `pub fn get_settlement(env: Env) -> Result<Settlement, ArenaError>` — what the arena owes and to whom, for the payout contract (#1632); `prize` includes accepted settlement top-ups (#1901)
+- `pub fn get_settlement_top_up(env: Env) -> Result<i128, ArenaError>` — cumulative accepted settlement top-ups (#1901), for reserve/ops cover sizing
+- `pub fn top_up_settlement(env: Env, caller: Address, amount: i128) -> Result<(), ArenaError>` — pull `amount` of the stake token into the settlement pool and credit it to the winner's payout (#1901). Callable while the arena is not `Settled`/`Cancelled` and the prize is unclaimed; refuses with `InvalidSettlementTopUp` (51) otherwise
 - `pub fn get_pool_config(env: Env) -> Result<PoolConfigView, ArenaError>` — full canonical pool config (`stake_token`, `yield_vault`, `entry_fee`, `oracle_contract`, `min_players`, `max_players`, `round_duration`, `start_deadline`) so off-chain rematch prefills read on-chain state instead of cached UI state; `round_duration`/`start_deadline` are `0` until the first round starts (#1572)
 - `pub fn start_round(env: Env, duration_seconds: u64) -> Result<(), ArenaError>`
 - `pub fn start_next_round(env: Env, caller: Address) -> Result<(), ArenaError>`

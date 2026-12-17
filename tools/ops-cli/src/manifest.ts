@@ -22,6 +22,8 @@ export const CONTRACT_KINDS = {
   vault: ["rwa_adapter", "rwa-adapter", "vault"],
   staking: ["staking"],
   payout: ["payout"],
+  reserve: ["reserve", "shortfall_reserve"],
+  feeRouter: ["fee_router", "fee-router"],
 } as const;
 
 export type ContractKind = keyof typeof CONTRACT_KINDS;

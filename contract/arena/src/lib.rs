@@ -67,7 +67,10 @@ pub const MAX_PLAYERS_ALLOWED: u32 = 100;
 /// Bumped to 7 for #1718: adds three-choice arena configuration and views.
 /// Bumped to 8 for #1715: adds `join_arena_for(payer, player)` for sponsored
 /// entries, and exposes the sponsor through `get_player_status`.
-const CONTRACT_VERSION: u32 = 8;
+/// Bumped to 9 for #1901: adds `top_up_settlement(caller, amount)` and
+/// `get_settlement_top_up`, so the shortfall reserve can fund an arena's
+/// settlement pool and `claim` pays the accepted top-ups to the winner.
+const CONTRACT_VERSION: u32 = 9;
 const UPGRADE_TIMELOCK_SECONDS: u64 = 86_400; // 1 day
 /// Maximum allowed platform fee: 1000 bps (10%). Enforced by `update_platform_fee`.
 const MAX_PLATFORM_FEE_BPS: u32 = 1000;
@@ -1061,13 +1064,77 @@ impl ArenaContract {
         let principal = config
             .entry_fee
             .saturating_mul(i128::from(config.player_count));
+        let top_up = ArenaStorage::load_settlement_top_up(&env);
         Ok(Settlement {
             finished,
             winner: if finished { ArenaStorage::peek_winner(&env) } else { None },
-            prize: principal.saturating_add(config.cumulative_yield),
+            prize: principal
+                .saturating_add(config.cumulative_yield)
+                .saturating_add(top_up),
             stake_token: config.stake_token,
             pool_id: config.pool_id,
         })
+    }
+
+    /// Cumulative accepted settlement top-ups (#1901).
+    ///
+    /// Read-only. The shortfall reserve and operators read this before
+    /// proposing a `cover` amount, so a cover can top up exactly the gap
+    /// between the recorded prize and the funds the settlement pool holds.
+    pub fn get_settlement_top_up(env: Env) -> Result<i128, ArenaError> {
+        ArenaStorage::peek_config(&env)?;
+        Ok(ArenaStorage::load_settlement_top_up(&env))
+    }
+
+    /// Accept a top-up into this arena's settlement pool (#1901).
+    ///
+    /// Callable by anyone who has authorized the transfer of `amount` of the
+    /// stake token — in practice the shortfall-reserve contract executing a
+    /// governed `cover`, whose caps and events bound the call on its side.
+    /// The tokens are pulled into the arena and recorded in a cumulative
+    /// accumulator that `claim` adds to the vault-delivered principal, so the
+    /// winner is paid even when the vault returned less than the liabilities.
+    ///
+    /// Refused once the arena is `Settled` or `Cancelled` or the prize is
+    /// claimed: at that point no settlement pool exists to credit, and
+    /// accepting the transfer would strand the funds.
+    ///
+    /// # Events
+    /// Emits `topup` with the caller, the accepted amount and the new
+    /// cumulative total.
+    pub fn top_up_settlement(
+        env: Env,
+        caller: Address,
+        amount: i128,
+    ) -> Result<(), ArenaError> {
+        ArenaStorage::require_current_storage_version(&env)?;
+        ArenaStorage::enter_reentrancy_guard(&env)?;
+        caller.require_auth();
+        let config = ArenaStorage::load_config(&env)?;
+        Self::require_not_paused(&env, &config)?;
+
+        if amount <= 0 {
+            ArenaStorage::exit_reentrancy_guard(&env);
+            return Err(ArenaError::InvalidSettlementTopUp);
+        }
+        if matches!(config.state, GameState::Settled | GameState::Cancelled)
+            || ArenaStorage::prize_claimed(&env)
+        {
+            ArenaStorage::exit_reentrancy_guard(&env);
+            return Err(ArenaError::InvalidSettlementTopUp);
+        }
+
+        let arena_addr = env.current_contract_address();
+        let token_client = token::TokenClient::new(&env, &config.stake_token);
+        token_client.transfer(&caller, &arena_addr, &amount);
+
+        let cumulative = ArenaStorage::load_settlement_top_up(&env)
+            .saturating_add(amount);
+        ArenaStorage::save_settlement_top_up(&env, cumulative);
+        ArenaEvents::settlement_topped_up(&env, &caller, amount, cumulative);
+
+        ArenaStorage::exit_reentrancy_guard(&env);
+        Ok(())
     }
 
     /// Return this arena's full pool configuration (#1572).
@@ -1464,6 +1531,12 @@ impl ArenaContract {
         let principal = config
             .entry_fee
             .saturating_mul(i128::from(config.player_count));
+        // Settlement top-ups (#1901) are tokens already sitting in the arena
+        // account, so the vault-delta above deliberately excludes them; add
+        // the cumulative accepted amount exactly once. Funds that arrived any
+        // other way stay outside the prize, which keeps the payout bounded by
+        // what the pool was actually credited.
+        let total = total.saturating_add(ArenaStorage::load_settlement_top_up(&env));
         token_client.transfer(&arena_addr, &winner, &total);
 
         ArenaEvents::prize_claimed(&env, &winner, total, total.saturating_sub(principal));

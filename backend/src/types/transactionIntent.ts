@@ -55,6 +55,13 @@ export interface CreateIntentRequest {
   idempotencyKey: string;
   kind: IntentKind;
   unsignedXdr: string;
+  /** #1902: responsible-play gate applied before a join intent is issued. */
+  limitContext?: {
+    userId: string;
+    arenaId: string;
+    asset: string;
+    amountAtomic: string;
+  };
 }
 
 export interface CreateIntentResult {
