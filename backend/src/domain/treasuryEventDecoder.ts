@@ -32,8 +32,10 @@
  *
  * And from the fee router (`contract/fee-router`), the two outcomes of a
  * successful `flush` (#1884, see `contract/EVENTS.md`):
- *  - `"FEE_FLSH"` — `(token, total, staking_amount, treasury_amount)`. The
- *    router paid out its whole balance of `token`.
+ *  - `"FEE_FLSH"` — `(token, total, staking_amount, reserve_amount,
+ *    jackpot_amount, treasury_amount)`. The router paid out its whole balance
+ *    of `token`. Routers deployed before #1901/#1903 omit the reserve and
+ *    jackpot amounts.
  *  - `"FEE_DEFR"` — `(token, deferred_amount)`. The staking pool was empty, so
  *    nothing moved. `deferred_amount` is the balance still held, not a delta:
  *    `flush` can be repeated, so summing these events overcounts.
@@ -74,6 +76,8 @@ export interface FeeFlushedTreasuryEvent extends BaseTreasuryEvent {
   token: string;
   totalAtomic: bigint;
   stakingAmountAtomic: bigint;
+  reserveAmountAtomic: bigint;
+  jackpotAmountAtomic: bigint;
   treasuryAmountAtomic: bigint;
 }
 
@@ -162,12 +166,15 @@ export function toTreasuryEvent(raw: rpc.Api.EventResponse): TreasuryEvent {
     }
 
     if (topicString === "FEE_FLSH") {
+      const hasDestinations = Array.isArray(value) && value.length > 4;
       return {
         ...base,
         topic: "FEE_FLSH",
         totalAtomic: tupleAmount(value, 1),
         stakingAmountAtomic: tupleAmount(value, 2),
-        treasuryAmountAtomic: tupleAmount(value, 3),
+        reserveAmountAtomic: hasDestinations ? tupleAmount(value, 3) : 0n,
+        jackpotAmountAtomic: hasDestinations ? tupleAmount(value, 4) : 0n,
+        treasuryAmountAtomic: tupleAmount(value, hasDestinations ? 5 : 3),
         token: String(value[0]),
       };
     }

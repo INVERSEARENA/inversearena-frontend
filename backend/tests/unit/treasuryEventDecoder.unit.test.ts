@@ -70,12 +70,27 @@ describe('toTreasuryEvent', () => {
       ]);
 
     it('decodes FEE_FLSH as a payout split', () => {
-      const event = toTreasuryEvent(rawEvent({ topic: topic('FEE_FLSH'), value: payload(1_000_001n, 333_300n, 666_701n) }));
+      const event = toTreasuryEvent(
+        rawEvent({ topic: topic('FEE_FLSH'), value: payload(1_000_001n, 333_300n, 200_000n, 100_000n, 366_701n) }),
+      );
       expect(event).toMatchObject({
         topic: 'FEE_FLSH',
         token: TOKEN,
         totalAtomic: 1_000_001n,
         stakingAmountAtomic: 333_300n,
+        reserveAmountAtomic: 200_000n,
+        jackpotAmountAtomic: 100_000n,
+        treasuryAmountAtomic: 366_701n,
+      });
+    });
+
+    it('decodes a FEE_FLSH emitted before the reserve and jackpot shares existed', () => {
+      const event = toTreasuryEvent(rawEvent({ topic: topic('FEE_FLSH'), value: payload(1_000_001n, 333_300n, 666_701n) }));
+      expect(event).toMatchObject({
+        topic: 'FEE_FLSH',
+        stakingAmountAtomic: 333_300n,
+        reserveAmountAtomic: 0n,
+        jackpotAmountAtomic: 0n,
         treasuryAmountAtomic: 666_701n,
       });
     });

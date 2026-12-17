@@ -138,6 +138,9 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 8 | `NoPendingShareChange` | No pending share change has been proposed. |
 | 9 | `TimelockNotExpired` | The timelock on the pending share change has not yet elapsed. |
 | 10 | `NoPendingAdmin` | `new_admin` has not been proposed yet. |
+| 11 | `InvalidSplitBps` | A committed split would route more than 100% of a flush to staking + reserve + jackpot (#1901, #1903). Conservation guard. |
+| 12 | `DestinationNotSet` | A destination's share is non-zero but its contract address has not been configured. The flush defers (balance preserved) rather than silently re-routing that slice to the treasury. |
+| 13 | `NoPendingDestinationShare` | No timelocked destination-share change has been proposed. |
 
 ### `idle_strategy` — `StrategyError`
 

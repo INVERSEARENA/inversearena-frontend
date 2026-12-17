@@ -107,6 +107,9 @@ export const CONTRACT_ERRORS = {
       8: "NoPendingShareChange",
       9: "TimelockNotExpired",
       10: "NoPendingAdmin",
+      11: "InvalidSplitBps",
+      12: "DestinationNotSet",
+      13: "NoPendingDestinationShare",
     },
   },
   idle_strategy: {

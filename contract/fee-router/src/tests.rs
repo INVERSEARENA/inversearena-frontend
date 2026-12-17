@@ -323,8 +323,8 @@ fn test_flush_non_staking_token_goes_entirely_to_treasury() {
 
     f.router.flush(&other.address);
     assert_eq!(
-        router_event::<(Address, i128, i128, i128)>(&f, symbol_short!("FEE_FLSH")),
-        Some((other.address.clone(), amount, 0, amount))
+        router_event::<(Address, i128, i128, i128, i128, i128)>(&f, symbol_short!("FEE_FLSH")),
+        Some((other.address.clone(), amount, 0, 0, 0, amount))
     );
     assert_eq!(other.balance(&f.treasury), amount);
     assert_eq!(other.balance(&f.staking.address), 0);
@@ -591,6 +591,31 @@ fn test_flush_routes_reserve_and_jackpot_slices_with_conservation() {
         amount
     );
     assert_eq!(f.router.accumulated_balance(&f.token.address), 0);
+}
+
+#[test]
+fn test_reserve_share_applies_to_other_tokens_and_waits_for_an_empty_pool() {
+    let f = TestFixture::new(5_000);
+    let reserve = Address::generate(&f.env);
+    f.router.set_reserve(&reserve);
+    f.router.propose_destination_share(&SplitDestination::Reserve, &2_000u32);
+    f.env.ledger().with_mut(|l| {
+        l.timestamp += RESERVE_SHARE_TIMELOCK_SECS + 1;
+    });
+    f.router.commit_destination_share();
+    f.staking.set_total_shares(&0i128);
+
+    // Staking token, empty pool: the reserve share is held back too.
+    f.router.receive_fees(&f.user, &f.token.address, &2_000_000);
+    f.router.flush(&f.token.address);
+    assert_eq!(f.token.balance(&reserve), 0);
+    assert_conserved(&f, 2_000_000);
+
+    // Any other token: no stakers' share, so it is not deferred.
+    let other = receive_other_token(&f, 2_000_000);
+    f.router.flush(&other.address);
+    assert_eq!(other.balance(&reserve), 400_000);
+    assert_eq!(other.balance(&f.treasury), 1_600_000);
 }
 
 #[test]

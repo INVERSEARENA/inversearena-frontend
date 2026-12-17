@@ -76,12 +76,12 @@ address, amounts) is in the data payload so indexers can filter on `STAKED` /
 |------------|---------------------------|----------------------------------------------------------|
 | `INIT`     | `initialize()`            | `(admin: Address, staking_contract: Address, treasury: Address, staking_share_bps: u32)` |
 | `FEE_IN`   | `receive_fees()`          | `(sender: Address, token: Address, amount: i128)` |
-| `FEE_FLSH` | `flush()`                 | `(token: Address, total: i128, staking_amount: i128, treasury_amount: i128)` — the router paid out its whole balance of `token` |
+| `FEE_FLSH` | `flush()`                 | `(token: Address, total: i128, staking_amount: i128, reserve_amount: i128, jackpot_amount: i128, treasury_amount: i128)` — the router paid out its whole balance of `token` |
 | `FEE_DEFR` | `flush()`, staking pool empty | `(token: Address, deferred_amount: i128)` — nothing moved; `deferred_amount` is the full balance still accrued in the router |
 
 **Empty-pool policy (#1884).** When `token` is the staking contract's `token()`
 and the pool has zero shares, `flush` returns `Ok`, commits `FEE_DEFR` and keeps
-the whole balance, treasury share included, accrued in the router. The first
+the whole balance, every other share included, accrued in the router. The first
 `flush` after a staker deposits splits it and emits `FEE_FLSH`. Before #1884 the
 call failed with `StakingPoolEmpty`, so `FEE_DEFR` never reached the ledger.
 
@@ -92,7 +92,8 @@ For indexers:
 - `deferred_amount` is a snapshot, not a delta. `flush` is permissionless and may
   be repeated, so never sum `FEE_DEFR` amounts.
 - Tokens other than the staking token are never deferred: `FEE_FLSH` carries
-  `staking_amount = 0` and `treasury_amount = total`.
+  `staking_amount = 0`, and the treasury receives
+  `total - reserve_amount - jackpot_amount`.
 - `sum(FEE_IN) - sum(FEE_FLSH.total)` per token is the balance still accrued.
 
 ## Idle Strategy Contract

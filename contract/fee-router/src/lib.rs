@@ -137,22 +137,24 @@ impl FeeRouterContract {
     /// 1. If the accumulated balance is below `MIN_FLUSH_AMOUNT`, the call
     ///    fails with `BelowMinFlushAmount` and the balance is preserved.
     /// 2. Only the *staking token* (`token()` of the currently registered
-    ///    staking contract) is split with stakers. Any other fee token goes
-    ///    entirely to the treasury.
+    ///    staking contract) is split with stakers. The stakers' share of any
+    ///    other fee token goes to the treasury instead.
     /// 3. If the staking pool holds zero shares, nothing moves: the full
     ///    balance stays accrued in the router, `FEE_DEFR` is emitted and the
     ///    call succeeds. A later `flush` splits the whole balance once a staker
-    ///    has deposited. The treasury share is held back too, because paying it
+    ///    has deposited. The other shares are held back too, because paying them
     ///    early would re-split the stakers' share on every repeated call.
+    /// 4. The reserve and jackpot shares (#1901, #1903) apply to every token;
+    ///    the treasury receives whatever the other shares leave.
     ///
-    /// With `staking_share_bps == 0` everything goes to the treasury and the
-    /// staking contract is not called, so a broken staking contract can never
+    /// With `staking_share_bps == 0` the staking contract is not called, so a broken staking contract can never
     /// trap fees that stakers have no claim to.
     ///
     /// ## Events
     ///
     /// Exactly one per successful call:
-    /// * `FEE_FLSH` — `(token, total, staking_amount, treasury_amount)`
+    /// * `FEE_FLSH` — `(token, total, staking_amount, reserve_amount,
+    ///   jackpot_amount, treasury_amount)`
     /// * `FEE_DEFR` — `(token, deferred_amount)`, staking pool empty
     pub fn flush(env: Env, token: Address) -> Result<(), FeeRouterError> {
         RouterStorage::load_admin(&env)?; // ensure initialized
@@ -224,10 +226,7 @@ impl FeeRouterContract {
             }
 
             // Rounds down; the remainder goes to the treasury.
-            staking_amount = total
-                .checked_mul(share_bps as i128)
-                .and_then(|v| v.checked_div(MAX_STAKING_SHARE_BPS as i128))
-                .ok_or(FeeRouterError::ArithmeticOverflow)?;
+            staking_amount = slice(share_bps)?;
             treasury_amount = total
                 .checked_sub(staking_amount)
                 .and_then(|v| v.checked_sub(reserve_amount))
@@ -472,8 +471,8 @@ impl FeeRouterContract {
     pub fn commit_destination_share(env: Env) -> Result<(), FeeRouterError> {
         let reserve_key = storage::DataKey::PendingReserveShare;
         let jackpot_key = storage::DataKey::PendingJackpotShare;
-        let change = RouterStorage::load_pending_destination_share(&env, reserve_key)
-            .or_else(|| RouterStorage::load_pending_destination_share(&env, jackpot_key))
+        let change = RouterStorage::load_pending_destination_share(&env, reserve_key.clone())
+            .or_else(|| RouterStorage::load_pending_destination_share(&env, jackpot_key.clone()))
             .ok_or(FeeRouterError::NoPendingDestinationShare)?;
 
         if env.ledger().timestamp() < change.execute_after {
@@ -527,8 +526,8 @@ impl FeeRouterContract {
         Self::require_admin(&env)?;
         let reserve_key = storage::DataKey::PendingReserveShare;
         let jackpot_key = storage::DataKey::PendingJackpotShare;
-        let found = RouterStorage::load_pending_destination_share(&env, reserve_key).is_some()
-            || RouterStorage::load_pending_destination_share(&env, jackpot_key).is_some();
+        let found = RouterStorage::load_pending_destination_share(&env, reserve_key.clone()).is_some()
+            || RouterStorage::load_pending_destination_share(&env, jackpot_key.clone()).is_some();
         if !found {
             return Err(FeeRouterError::NoPendingDestinationShare);
         }
