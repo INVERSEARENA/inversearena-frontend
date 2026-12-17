@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger";
 import type { NextFunction, Request, Response } from "express";
 import type { TransactionRepository } from "../repositories/transactionRepository";
 import { filterAccessibleTransactions, loadAccessibleTransaction } from "../utils/transactionAccess";
@@ -18,10 +19,10 @@ export class TransactionsController {
       // records the requester could fetch individually may appear here.
       const visible = filterAccessibleTransactions(records.filter((item) => item.payoutId === seed.payoutId), req);
       const timeline = visible.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map((item, index, items) => ({ ...item, replacesTransactionId: item.replacesTransactionId ?? items[index - 1]?.id ?? null, replacedByTransactionId: item.replacedByTransactionId ?? items[index + 1]?.id ?? null }));
-      console.info(JSON.stringify({ event: "payout_timeline_success", payoutId: seed.payoutId, count: timeline.length, latencyMs: Date.now() - startedAt }));
+      logger.info(JSON.stringify({ event: "payout_timeline_success", payoutId: seed.payoutId, count: timeline.length, latencyMs: Date.now() - startedAt }));
       res.json({ version: 1, payoutId: seed.payoutId, timeline });
     } catch (error) {
-      console.error(JSON.stringify({ event: "payout_timeline_failure", transactionId: seed.id, latencyMs: Date.now() - startedAt }));
+      logger.error(JSON.stringify({ event: "payout_timeline_failure", transactionId: seed.id, latencyMs: Date.now() - startedAt }));
       next(error);
     }
   };

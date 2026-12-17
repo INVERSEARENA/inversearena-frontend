@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger";
 /**
  * Async Proof Evidence Service (#1775)
  * 
@@ -33,7 +34,7 @@ export class AsyncProofEvidenceService {
     roundId: string,
     userId: string
   ): Promise<DisputeEvidence> {
-    console.log(
+    logger.info(
       `[AsyncProofEvidence] Generating evidence for user ${userId} in round ${roundId}`
     );
     const startTime = Date.now();
@@ -73,7 +74,7 @@ export class AsyncProofEvidenceService {
     evidence.evidenceHash = evidenceHash;
 
     const duration = Date.now() - startTime;
-    console.log(
+    logger.info(
       `[AsyncProofEvidence] Generated evidence ${evidenceHash} for user ${userId} in ${duration}ms`
     );
 
@@ -90,14 +91,14 @@ export class AsyncProofEvidenceService {
     // Check cache first
     const cached = await this.storage.getDisputeEvidence(roundId, userId);
     if (cached) {
-      console.log(
+      logger.info(
         `[AsyncProofEvidence] Serving cached evidence for user ${userId} in round ${roundId}`
       );
       return cached;
     }
 
     // Generate on-demand if missing
-    console.log(
+    logger.info(
       `[AsyncProofEvidence] Cache miss, generating evidence for user ${userId} in round ${roundId}`
     );
     return await this.generateDisputeEvidence(roundId, userId);
@@ -107,7 +108,7 @@ export class AsyncProofEvidenceService {
    * Generate evidence for all players in a round (batch)
    */
   async generateAllEvidence(roundId: string): Promise<Record<string, string>> {
-    console.log(`[AsyncProofEvidence] Generating evidence for all players in round ${roundId}`);
+    logger.info(`[AsyncProofEvidence] Generating evidence for all players in round ${roundId}`);
 
     const bundle = await this.bundleService.getOrGenerateProofBundle(roundId);
     const evidenceHashes: Record<string, string> = {};
@@ -117,7 +118,7 @@ export class AsyncProofEvidenceService {
       evidenceHashes[playerChoice.userId] = evidence.evidenceHash;
     }
 
-    console.log(
+    logger.info(
       `[AsyncProofEvidence] Generated ${Object.keys(evidenceHashes).length} evidence artifacts`
     );
 

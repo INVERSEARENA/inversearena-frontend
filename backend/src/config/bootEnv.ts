@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger";
 /**
  * Boot-time environment check (#1650).
  *
@@ -13,6 +14,6 @@ try {
 } catch (error) {
   if (!(error instanceof EnvValidationError)) throw error;
   // console, not the logger: the logger itself is configured from env.
-  console.error(error.message);
+  logger.error(error.message);
   process.exit(1);
 }

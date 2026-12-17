@@ -151,7 +151,7 @@ async function main() {
       batchSize: opts.batchSize,
       limit: opts.limit,
     });
-    console.log(JSON.stringify(summary, null, 2));
+    logger.info(JSON.stringify(summary, null, 2));
     process.exit(summary.status === "success" ? 0 : 1);
   } finally {
     await prisma.$disconnect();
@@ -160,7 +160,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch((err) => {
-    console.error("Fatal backfill error:", err);
+    logger.error("Fatal backfill error:", err);
     process.exit(1);
   });
 }

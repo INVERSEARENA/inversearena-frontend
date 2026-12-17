@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger";
 /**
  * Shared arena SSE poller with fan-out.
  *
@@ -153,7 +154,7 @@ export class ArenaPollConcurrencyLimiter {
       this.executionStates.set(arenaId, "BACKOFF");
       arenaPollerBackpressureShedTotal.inc({ reason: "queue_full" });
       arenaPollerSkippedTotal.inc({ reason: "backpressure" });
-      console.warn(
+      logger.warn(
         JSON.stringify({
           event: "arena_poller_backpressure_shed",
           arenaId,
@@ -431,7 +432,7 @@ export function subscribeArena(
   const plan = planReplay(state.lastSnapshot, state.history, state.sequence, afterSequence);
   if (plan.kind === "replay") {
     plan.items.forEach((item) => subscriber.sendEvent(item.event, item.payload, item.sequence));
-    console.info(JSON.stringify({ event: "arena_stream_replay_success", arenaId, afterSequence, replayed: plan.items.length }));
+    logger.info(JSON.stringify({ event: "arena_stream_replay_success", arenaId, afterSequence, replayed: plan.items.length }));
   } else if (plan.kind === "snapshot") {
     subscriber.sendSnapshot(plan.payload, plan.sequence);
   }
@@ -449,7 +450,7 @@ export function subscribeArena(
     // If no more subscribers, stop the poll loop
     if (state!.subscribers.size === 0) {
       stopPollLoop(state!);
-      console.info(JSON.stringify({ event: "arena_stream_idle", arenaId }));
+      logger.info(JSON.stringify({ event: "arena_stream_idle", arenaId }));
     }
   };
 }
@@ -665,7 +666,7 @@ function startPollLoop(
 
       if (outcome.kind === "suppressed") {
         arenaSuppressedPublishesTotal.inc();
-        console.info(JSON.stringify({
+        logger.info(JSON.stringify({
           event: "arena_snapshot_suppressed",
           arenaId,
           version: outcome.meta.version,

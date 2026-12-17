@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger";
 /**
  * Async Proof Bundle Service (#1775)
  * 
@@ -29,7 +30,7 @@ export class AsyncProofBundleService {
    * This performs RPC/DB reads and hashing to create a verifiable artifact
    */
   async generateProofBundle(roundId: string): Promise<ProofBundle> {
-    console.log(`[AsyncProofBundle] Generating proof bundle for round ${roundId}`);
+    logger.info(`[AsyncProofBundle] Generating proof bundle for round ${roundId}`);
     const startTime = Date.now();
 
     // Fetch round data from database
@@ -104,7 +105,7 @@ export class AsyncProofBundleService {
     bundle.bundleHash = bundleHash;
 
     const duration = Date.now() - startTime;
-    console.log(
+    logger.info(
       `[AsyncProofBundle] Generated bundle ${bundleHash} for round ${roundId} in ${duration}ms`
     );
 
@@ -118,12 +119,12 @@ export class AsyncProofBundleService {
     // Check cache first
     const cached = await this.storage.getProofBundle(roundId);
     if (cached) {
-      console.log(`[AsyncProofBundle] Serving cached bundle for round ${roundId}`);
+      logger.info(`[AsyncProofBundle] Serving cached bundle for round ${roundId}`);
       return cached;
     }
 
     // Generate on-demand if missing
-    console.log(`[AsyncProofBundle] Cache miss, generating bundle for round ${roundId}`);
+    logger.info(`[AsyncProofBundle] Cache miss, generating bundle for round ${roundId}`);
     return await this.generateProofBundle(roundId);
   }
 
