@@ -30,6 +30,7 @@ import { RefreshTokenModel } from "../db/models/refreshToken.model";
 import { TransactionIntentModel } from "../db/models/transactionIntent.model";
 import { TransactionModel } from "../db/models/transaction.model";
 import { AuditLogModel } from "../db/models/auditLog.model";
+import { findPostgresUserId } from "./postgresUser";
 import { sessionStore } from "../cache/sessionStore";
 import { apiError } from "../utils/apiError";
 import { logger } from "../utils/logger";
@@ -90,7 +91,7 @@ export const RETENTION_MATRIX = {
   erasable: [
     "identity (display name, alias history)",
     "watched arena ids",
-    "notification preferences",
+    "notification preferences (including the email address)",
     "notification deliveries",
     "push subscriptions",
     "auth nonces",
@@ -103,6 +104,9 @@ export const RETENTION_MATRIX = {
     "transactions (financial reconciliation — tx_hash, amount, type retained; user_id replaced with irreversible token)",
     "elimination logs (game integrity — round_id, reason retained; user_id replaced with irreversible token)",
     "audit logs (compliance — admin_id, action retained; actor.id pseudonymized if it matches the requesting user)",
+  ],
+  retainedHashed: [
+    "undeliverable email addresses (only a keyed hash is kept, so an address that bounced or complained is not mailed again)",
   ],
   notErasable: [
     "on-chain arena participation (Soroban contract state)",
@@ -160,16 +164,23 @@ export class DataExportService {
       .catch(() => []);
 
     // ── Postgres data ─────────────────────────────────────────────────────────
+    // Notification data belongs to the Postgres user, not the Mongo one that
+    // `userId` names. It includes the email address (#1896).
+    const pgUserId = (await findPostgresUserId(this.prisma, walletAddress)) ?? userId;
     const notificationPreference = await this.prisma.notificationPreference
-      .findUnique({ where: { userId } })
+      .findUnique({
+        where: { userId: pgUserId },
+        // A token hash is a credential, not data about the user.
+        omit: { emailVerificationHash: true },
+      })
       .catch(() => null);
 
     const notificationDeliveries = await this.prisma.notificationDelivery
-      .findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 100 })
+      .findMany({ where: { userId: pgUserId }, orderBy: { createdAt: "desc" }, take: 100 })
       .catch(() => []);
 
     const pushSubscriptions = await this.prisma.pushSubscription
-      .findMany({ where: { userId }, orderBy: { createdAt: "desc" } })
+      .findMany({ where: { userId: pgUserId }, orderBy: { createdAt: "desc" } })
       .catch(() => []);
 
     // #1902: player-configured limits, audit history and spending ledger.
@@ -363,23 +374,25 @@ export class DataExportService {
     deleted.push("transaction intents");
 
     // ── Erasable: Postgres ───────────────────────────────────────────────────────
-    // Notification preferences
-    await this.prisma.notificationPreference
-      .delete({ where: { userId } })
-      .catch(() => {});
-    deleted.push("notification preferences");
-
-    // Notification deliveries
-    await this.prisma.notificationDelivery
-      .deleteMany({ where: { userId } })
-      .catch(() => {});
-    deleted.push("notification deliveries");
-
-    // Push subscriptions
-    await this.prisma.pushSubscription
-      .deleteMany({ where: { userId } })
-      .catch(() => {});
-    deleted.push("push subscriptions");
+    // These belong to the Postgres user. They hold the email address (#1896),
+    // so only report what was really deleted.
+    const pgUserId = (await findPostgresUserId(this.prisma, walletAddress).catch(() => null)) ?? userId;
+    const where = { userId: pgUserId };
+    const erase = async (label: string, run: () => Promise<unknown>): Promise<void> => {
+      try {
+        await run();
+        deleted.push(label);
+      } catch (err) {
+        logger.error({ err, label }, "erasure_step_failed");
+      }
+    };
+    await erase("notification preferences and email address", () =>
+      this.prisma.notificationPreference.deleteMany({ where }),
+    );
+    await erase("notification deliveries", () =>
+      this.prisma.notificationDelivery.deleteMany({ where }),
+    );
+    await erase("push subscriptions", () => this.prisma.pushSubscription.deleteMany({ where }));
 
     // ── Retained & Pseudonymized: Postgres ─────────────────────────────────────
     // Transactions — retain for financial reconciliation, pseudonymize user_id

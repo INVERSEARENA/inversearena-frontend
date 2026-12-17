@@ -12,6 +12,7 @@ import { createPoolsRouter } from "./pools";
 import { createDocsRouter } from "./docs";
 import { createArenaReplayRouter } from "./arenaReplay";
 import { createNotificationPreferencesRouter } from "./notificationPreferences";
+import { createEmailRouter } from "./email";
 import { createPushSubscriptionsRouter } from "./pushSubscriptions";
 import { createPortfolioExposureRouter } from "./portfolioExposure";
 import { createStakingPositionsRouter } from "./stakingPositions";
@@ -124,6 +125,7 @@ export function createApiRouter(
     createRoundProofBundleRouter(requireAuth, roundProofBundleService),
   );
   router.use("/users", createNotificationPreferencesRouter(requireAuth));
+  router.use(createEmailRouter(requireAuth));
   router.use("/users", createPushSubscriptionsRouter(requireAuth));
   router.use("/users", createPortfolioExposureRouter(requireAuth));
   router.use("/users", createStakingPositionsRouter(requireAuth));

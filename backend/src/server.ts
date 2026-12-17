@@ -41,6 +41,8 @@ import {
   outboxPayloadObject,
 } from "./workers/outboxDispatcher";
 import { WebhookService } from "./services/webhooks/webhookService";
+import { getEmailRuntime } from "./services/email/emailRuntime";
+import { startEmailWorker } from "./workers/emailWorker";
 import { cache, invalidateArena, tags } from "./cache/cacheService";
 import { publishArenaProjectionUpdate } from "./cache/arenaPoller";
 
@@ -210,6 +212,10 @@ async function main() {
     vaultSolvencySnapshots ? new VaultShortfallWorker(vaultSolvencySnapshots, reserveStateReader ?? undefined) : null;
   vaultShortfallWorker?.start();
 
+  // #1896: throws at boot if EMAIL_PROVIDER is set but incomplete.
+  const emailRuntime = getEmailRuntime(prisma);
+  const emailWorker = emailRuntime ? await startEmailWorker(prisma, emailRuntime) : null;
+
   const app = createApp({
     paymentService,
     paymentWorker,
@@ -235,6 +241,7 @@ async function main() {
         await Promise.all([
           reconciler.close(),
           outboxDispatcher.stop(),
+          emailWorker?.close(),
           projectionStreamSubscriber.quit(),
           closeSharedXdrDecodePool(), // #1834: drain XDR decode worker pool
         ]);

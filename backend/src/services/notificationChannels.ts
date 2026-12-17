@@ -1,4 +1,7 @@
-import type { NotificationPreferencesService } from "./notificationPreferencesService";
+import type {
+  NotificationPreferencesService,
+  NotificationPreferenceType,
+} from "./notificationPreferencesService";
 
 export type NotificationSendResult = "sent" | "expired";
 export interface NotificationChannel<TSubscription, TMessage> {
@@ -16,6 +19,8 @@ export interface NotificationDeliveryStore<TSubscription> {
 export interface DispatchResult {
   sent: number;
   failed: number;
+  /** How many of `failed` may succeed on another attempt. */
+  retryable: number;
   expired: number;
   skipped: number;
 }
@@ -25,18 +30,19 @@ export class NotificationScheduler {
 
   async fanout<TSubscription, TMessage>(input: {
     userIds: string[];
-    preferenceType: "round" | "payout" | "elimination" | "rematch";
+    preferenceType: NotificationPreferenceType;
     dedupeKey: string;
     channel: NotificationChannel<TSubscription, TMessage>;
     store: NotificationDeliveryStore<TSubscription>;
     message: TMessage;
   }): Promise<DispatchResult> {
-    const total: DispatchResult = { sent: 0, failed: 0, expired: 0, skipped: 0 };
+    const total: DispatchResult = { sent: 0, failed: 0, retryable: 0, expired: 0, skipped: 0 };
     for (const userId of new Set(input.userIds)) {
       try {
         const result = await this.dispatcher.dispatch({ ...input, userId });
         total.sent += result.sent;
         total.failed += result.failed;
+        total.retryable += result.retryable;
         total.expired += result.expired;
         total.skipped += result.skipped;
       } catch {
@@ -53,13 +59,13 @@ export class NotificationDispatcher {
 
   async dispatch<TSubscription, TMessage>(input: {
     userId: string;
-    preferenceType: "round" | "payout" | "elimination" | "rematch";
+    preferenceType: NotificationPreferenceType;
     dedupeKey: string;
     channel: NotificationChannel<TSubscription, TMessage>;
     store: NotificationDeliveryStore<TSubscription>;
     message: TMessage;
   }): Promise<DispatchResult> {
-    const result: DispatchResult = { sent: 0, failed: 0, expired: 0, skipped: 0 };
+    const result: DispatchResult = { sent: 0, failed: 0, retryable: 0, expired: 0, skipped: 0 };
     if (!(await this.preferences.shouldNotify(input.userId, input.preferenceType, input.channel.name as "push" | "email" | "in_app"))) {
       result.skipped = 1;
       return result;
@@ -88,7 +94,8 @@ export class NotificationDispatcher {
         const mapped = input.channel.mapError(error);
         // A retryable failure remains pending so the next scheduler pass can
         // retry it. Permanent failures are terminal in the shared ledger.
-        if (!mapped.retryable) await this.preferences.markFailed(deliveryId, mapped.message);
+        if (mapped.retryable) result.retryable += 1;
+        else await this.preferences.markFailed(deliveryId, mapped.message);
       }
     }
     if (result.sent > 0) await this.preferences.markSent(deliveryId);

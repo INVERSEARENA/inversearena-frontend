@@ -132,10 +132,39 @@ Redis-backed limits (`rate-limiter-flexible`) apply to:
 - `POST /api/auth/refresh`
 - `POST /api/pools`
 - `GET /api/arenas/:id/stream` requires authentication and caps active streams
-  per IP and per arena. Configure the process-local caps with
-  `SSE_MAX_CONNECTIONS_PER_IP` and `SSE_MAX_CONNECTIONS_PER_ARENA`.
+  per IP (per /64 for IPv6) and per arena, across all replicas. Configure the
+  caps with `SSE_MAX_CONNECTIONS_PER_IP` and `SSE_MAX_CONNECTIONS_PER_ARENA`.
+  Streams hold leases in Redis (`sse:ip:<ip>`, `sse:arena:<id>`) that expire
+  after `SSE_LEASE_TTL_SECONDS` if the replica crashes. While Redis is
+  unavailable the caps apply per replica, or set `SSE_LIMIT_FAIL_CLOSED=true`
+  to refuse new streams with `503`.
 
 Violations return HTTP `429` with a `Retry-After` header. Configure via `RATE_LIMIT_*` env vars (see `.env.example`).
+
+## Email Notifications
+
+Email is off until `EMAIL_PROVIDER` is set to `smtp` or `resend`. `EMAIL_FROM`,
+`EMAIL_LINK_ORIGIN` (this API's public origin) and `EMAIL_TOKEN_SECRET` are then
+required, plus `EMAIL_SMTP_URL` or `EMAIL_RESEND_API_KEY`; the server refuses to
+start when one is missing. See `.env.example`.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/users/me/email` | Set an address (`{ email, locale?: "en" \| "es" }`) and send or resend its verification link. |
+| `POST /api/users/me/email/verify` | Verify with `{ token }` from the link, for signed-in clients. |
+| `GET`, `POST /api/email/verify/:token` | The link itself: `GET` shows a button, `POST` verifies. |
+| `GET`, `POST /api/unsubscribe/:token` | `GET` shows a button, `POST` unsubscribes from one category (RFC 8058 one-click). |
+| `POST /api/webhooks/email` | Bounces and complaints from Resend, signed with `EMAIL_WEBHOOK_SECRET`. |
+
+- Only verified addresses are mailed. Links expire after 24 hours, and an
+  address that is never verified is cleared after 30 days.
+- Payout-ready, arena-starting (15 minutes before the deadline) and weekly
+  digest emails go through the BullMQ queue `email`. Failed sends are retried
+  for about a day and a half, and `NotificationDelivery` prevents duplicates.
+- The digest runs on `EMAIL_DIGEST_CRON` (Mondays 09:00 UTC by default).
+- Addresses that bounce or complain are kept only as an HMAC, and are not mailed
+  again. With SMTP, only rejections during sending are noticed, not bounces that
+  arrive later.
 
 ## API Endpoints
 

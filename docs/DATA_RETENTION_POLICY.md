@@ -6,11 +6,10 @@ The retention worker applies these policies in batches. Partitioned financial an
 |---|---|---:|---|---:|---|
 | `elimination_logs` | `createdAt` | Configured by worker settings | partition | Partition | Partitioned audit history moved to the cold archive schema. |
 | `transactions` | `createdAt` | Configured by worker settings | partition | Partition | Partitioned financial history moved to the cold archive schema. |
-| `notificationDelivery` | `createdAt` | 365 days | delete | 500 | Terminal notification delivery ledger entries. |
-| `webhookDeliveryLog` | `createdAt` | 90 days | delete | 500 | Webhook delivery attempts; active subscription state is retained. |
-| `messageReport` | `createdAt` | 365 days | delete | 200 | Moderation reports after the review retention window. |
-| `arenaMessage` | `createdAt` | 365 days | delete | 500 | Arena chat history after one year. |
+| `notificationDelivery` | `createdAt` | 365 days | delete | 500 | Terminal notification delivery ledger entries; pending deliveries are retained. |
+| `notificationPreference` | `updatedAt` | 30 days | pseudonymize | 500 | Email addresses that were never verified are cleared; the other preferences are kept. |
+| `webhookDeliveryLog` | `createdAt` | 90 days | delete | 500 | Completed webhook delivery attempts; pending retries and active subscription state are retained. |
+| `messageReport` | `createdAt` | 365 days | delete | 200 | Closed moderation reports after the review retention window; pending reports are treated as legal holds. |
+| `arenaMessage` | `createdAt` | 365 days | delete | 500 | Moderated chat history after one year; active messages remain available. |
 
-Rows under legal hold are excluded when a policy declares a legal-hold column. A policy without a legal-hold column has no model-level legal-hold capability.
-
-Regenerate this file with `tsx backend/scripts/render-retention-policy.ts` from the repository root.
+Policies may declare an explicit legal-hold column and always preserve open work: pending notifications, pending webhook retries, pending moderation reports, and active chat are excluded by their policy filters.

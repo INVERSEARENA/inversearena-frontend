@@ -227,7 +227,7 @@ export class RetentionWorker {
         }
       }
 
-      for (const policy of RETENTION_POLICIES.filter((entry) => entry.strategy === "delete")) {
+      for (const policy of RETENTION_POLICIES.filter((entry) => entry.strategy === "delete" || entry.scrub)) {
         try {
           genericDeleted[policy.model] = await this.applyModelPolicy(policy, { dryRun, now });
           retentionEphemeralDeletedTotal.inc({ collection: policy.model, mode }, genericDeleted[policy.model]);
@@ -298,12 +298,15 @@ export class RetentionWorker {
       count(args: unknown): Promise<number>;
       findMany(args: unknown): Promise<Array<{ id: string }>>;
       deleteMany(args: unknown): Promise<{ count: number }>;
+      updateMany(args: unknown): Promise<{ count: number }>;
     }>)[policy.model];
     if (!delegate) throw new Error(`Unknown Prisma model delegate: ${policy.model}`);
     const cutoff = new Date(options.now.getTime() - retentionPolicyDays(policy, this.config) * 24 * 60 * 60 * 1000);
     const where: Record<string, unknown> = { ...(policy.where ?? {}), [policy.ageColumn]: { lt: cutoff } };
     if (policy.legalHoldColumn) where[policy.legalHoldColumn] = false;
     if (options.dryRun) return delegate.count({ where });
+
+    if (policy.scrub) return (await delegate.updateMany({ where, data: policy.scrub })).count;
 
     let affected = 0;
     while (true) {
