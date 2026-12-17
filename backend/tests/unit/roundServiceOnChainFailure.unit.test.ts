@@ -1,7 +1,7 @@
 /**
  * Regression tests for #1343.
  *
- * `getOnChainActivePlayerIds` used to catch RPC failures and return `[]`,
+ * The active-players read used to catch RPC failures and return `[]`,
  * directly contradicting its own docstring. An empty active-player list is
  * indistinguishable from "every player was eliminated", so a transient RPC
  * hiccup after a successful `resolve_round` submission would write
@@ -15,14 +15,6 @@ import { RoundState } from '../../src/types/round';
 import type { RoundInput } from '../../src/types/round';
 import { Money } from '../../src/types/money';
 
-// Keep the real OnChainReadError class — only the network-touching readers
-// are stubbed, so `rejects.toThrow(OnChainReadError)` checks the real type.
-jest.mock('../../src/services/onChainReader', () => ({
-  ...jest.requireActual('../../src/services/onChainReader'),
-  getOnChainActivePlayerIds: jest.fn(),
-  getOnChainWinner: jest.fn(),
-}));
-
 // refreshArenaMetrics and the stats cache both reach for live infrastructure
 // (Prisma, Redis) that this unit test has no business standing up.
 jest.mock('../../src/utils/metrics', () => ({
@@ -31,17 +23,14 @@ jest.mock('../../src/utils/metrics', () => ({
 }));
 jest.mock('../../src/cache/cacheService', () => ({
   invalidateArenaStats: jest.fn().mockResolvedValue(undefined),
+  invalidateRound: jest.fn().mockResolvedValue(undefined),
 }));
 
 import { RoundService, SorobanOnChainReader } from '../../src/services/roundService';
-import {
-  getOnChainActivePlayerIds,
-  getOnChainWinner,
-  OnChainReadError,
-} from '../../src/services/onChainReader';
+import { OnChainReadError } from '../../src/services/chain/contractViewClient';
 
-const mockGetActivePlayers = getOnChainActivePlayerIds as jest.Mock;
-const mockGetWinner = getOnChainWinner as jest.Mock;
+const mockGetActivePlayers = jest.fn();
+const mockGetWinner = jest.fn();
 
 const ARENA_ID = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
 const ROUND_ID = '11111111-1111-4111-8111-111111111111';
@@ -67,7 +56,20 @@ function buildInput(): RoundInput {
  */
 function buildService() {
   const resolveAtomically = jest.fn().mockResolvedValue(undefined);
-  const service = new RoundService({} as any, {} as any, new SorobanOnChainReader());
+  const service = new RoundService({} as any, {} as any, new SorobanOnChainReader({
+    arena: {
+      getActivePlayerIds: mockGetActivePlayers,
+      getWinner: mockGetWinner,
+      getOracleContract: async () => 'oracle',
+    },
+    oracle: {
+      getOracleReading: async () => ({
+        rateBps: 500,
+        observedAt: Math.floor(Date.now() / 1000),
+        sourceVersion: 1,
+      }),
+    },
+  } as any));
 
   (service as any).roundRepo = {
     findById: jest.fn().mockResolvedValue({
@@ -125,7 +127,7 @@ describe('#1343 — resolveRound with a failing get_players read', () => {
   });
 });
 
-describe('#1343 — getOnChainActivePlayerIds error contract', () => {
+describe('#1343 — getActivePlayerIds error contract', () => {
   it('OnChainReadError carries the function and contract for diagnostics', () => {
     const cause = new Error('simulation failed');
     const err = new OnChainReadError('get_players', ARENA_ID, cause);
@@ -195,7 +197,7 @@ describe('#1344 — resolveRound with a failing get_winner read', () => {
   });
 });
 
-describe('#1344 — getOnChainWinner error contract', () => {
+describe('#1344 — getWinner error contract', () => {
   it('distinguishes a read failure from an unset winner', () => {
     const err = new OnChainReadError('get_winner', ARENA_ID, new Error('timeout'));
 

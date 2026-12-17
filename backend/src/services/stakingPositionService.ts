@@ -11,12 +11,7 @@
  * @module
  */
 
-import {
-  getOnChainContractVersion,
-  readOnChainMinInitialStake,
-  readOnChainStakePosition,
-  readOnChainStakingTotals,
-} from "./onChainReader";
+import { getChainReaders, type ChainReaders } from "./chain";
 import { hasReadValue, type OnChainReadResult } from "../types/onChainRead";
 import {
   stakingPositionReadDuration,
@@ -62,6 +57,7 @@ export interface StakingPositionView {
 export interface StakingPositionServiceDeps {
   config?: StakingConfig;
   now?: () => Date;
+  chain?: Pick<ChainReaders, "client" | "staking">;
 }
 
 function stringify(value: bigint | null): string | null {
@@ -71,10 +67,12 @@ function stringify(value: bigint | null): string | null {
 export class StakingPositionService {
   private readonly config: StakingConfig;
   private readonly now: () => Date;
+  private readonly chain: Pick<ChainReaders, "client" | "staking">;
 
   constructor(deps: StakingPositionServiceDeps = {}) {
     this.config = deps.config ?? resolveStakingConfig();
     this.now = deps.now ?? (() => new Date());
+    this.chain = deps.chain ?? getChainReaders();
   }
 
   async getPosition(wallet: string): Promise<StakingPositionView> {
@@ -85,11 +83,11 @@ export class StakingPositionService {
     const started = process.hrtime.bigint();
 
     const [position, totals] = await Promise.all([
-      readOnChainStakePosition(contractId, wallet),
-      readOnChainStakingTotals(contractId),
+      this.chain.staking.readPosition(contractId, wallet),
+      this.chain.staking.readTotals(contractId),
     ]);
     const version = await this.readVersion(contractId);
-    const minimum = await readOnChainMinInitialStake(contractId);
+    const minimum = await this.chain.staking.readMinInitialStake(contractId);
 
     const positionAvailable = hasReadValue(position);
     const totalsAvailable = hasReadValue(totals);
@@ -154,7 +152,7 @@ export class StakingPositionService {
 
   private async readVersion(contractId: string): Promise<number | null> {
     try {
-      return await getOnChainContractVersion(contractId);
+      return await this.chain.client.getContractVersion(contractId);
     } catch {
       return null;
     }

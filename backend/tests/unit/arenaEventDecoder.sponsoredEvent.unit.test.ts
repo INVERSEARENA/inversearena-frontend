@@ -8,7 +8,7 @@
  */
 import { Address, Keypair, nativeToScVal, xdr, type rpc } from "@stellar/stellar-sdk";
 
-import { toArenaProjectionEvent } from "../../src/services/onChainReader";
+import { toArenaProjectionEvent } from "../../src/services/chain/arenaEventDecoder";
 
 const CONTRACT = "CARENA0000000000000000000000000000000000000000000000";
 

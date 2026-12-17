@@ -3,7 +3,8 @@ import type { Transaction } from "@stellar/stellar-sdk";
 const { Api, Server } = rpc;
 import { z } from "zod";
 
-import { readOnChainGameState } from "./onChainReader";
+import { getChainReaders } from "./chain";
+import type { ArenaReader } from "./chain/arenaReader";
 import { requireReadValue } from "../types/onChainRead";
 import { getPaymentConfig, type PaymentConfig } from "../config/paymentConfig";
 import type { TransactionRepository } from "../repositories/transactionRepository";
@@ -123,6 +124,7 @@ export interface PaymentServiceOptions {
   signer?: Signer;
   payoutBuilder?: PayoutBuilder;
   submitter?: Submitter;
+  arenaReader?: Pick<ArenaReader, "readGameState">;
 }
 
 /**
@@ -153,6 +155,7 @@ export class PayoutOrchestrator {
   private readonly signer: Signer;
   private readonly payoutBuilder: PayoutBuilder;
   private readonly submitter: Submitter;
+  private readonly arenaReader: Pick<ArenaReader, "readGameState">;
 
   constructor(
     private readonly transactions: TransactionRepository,
@@ -165,13 +168,14 @@ export class PayoutOrchestrator {
     this.signer = options.signer ?? createConfiguredSigner(this.config);
     this.payoutBuilder = options.payoutBuilder ?? new StellarPayoutBuilder(this.config, this.rpcServer, this.breaker);
     this.submitter = options.submitter ?? new SorobanSubmitter(this.rpcServer, this.breaker);
+    this.arenaReader = options.arenaReader ?? getChainReaders().arena;
   }
 
   async getClaimReadiness(arenaId: string): Promise<{ version: 1; arenaId: string; ready: boolean; chainState: string; payoutStatus: string | null; reason: string }> {
     const startedAt = Date.now();
     if (!/^C[A-Z2-7]{55}$/ .test(arenaId)) throw new Error("Invalid arena contract id");
     try {
-      const [chainStateResult, records] = await Promise.all([readOnChainGameState(arenaId), this.transactions.listByStatus(["built", "queued", "awaiting_signature", "submitted", "confirmed", "failed", "dead"], 1000)]);
+      const [chainStateResult, records] = await Promise.all([this.arenaReader.readGameState(arenaId), this.transactions.listByStatus(["built", "queued", "awaiting_signature", "submitted", "confirmed", "failed", "dead"], 1000)]);
       // #1519: an unavailable read must not be reported as "not finished" and
       // thereby tell the caller the claim is simply not ready yet. Throwing
       // lets the catch below log it as a failure so the caller retries.

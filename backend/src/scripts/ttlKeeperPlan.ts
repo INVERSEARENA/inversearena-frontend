@@ -25,10 +25,7 @@ import {
 } from "../services/ttlKeeperPlan";
 import { runTtlKeeper, summarizeRun } from "../services/ttlKeeperService";
 import { createRpcTtlReader } from "../services/onChainTtlReader";
-import {
-  getOnChainContractVersion,
-  readOnChainStorageInventory,
-} from "../services/onChainReader";
+import { getChainReaders } from "../services/chain";
 import { hasReadValue } from "../types/onChainRead";
 import { env, processEnv } from "../config/env";
 
@@ -54,6 +51,7 @@ function policyFromEnv(env: NodeJS.ProcessEnv): TtlKeeperPolicy {
 export async function buildDryRunPlan() {
   const manifests = manifestsFromEnv(env.TTL_KEEPER_MANIFESTS);
   const policy = policyFromEnv(processEnv);
+  const { client, staking } = getChainReaders();
 
   return runTtlKeeper({
     reader: createRpcTtlReader(),
@@ -62,13 +60,13 @@ export async function buildDryRunPlan() {
     dryRun: true,
     readVersion: async (contractId) => {
       try {
-        return await getOnChainContractVersion(contractId);
+        return await client.getContractVersion(contractId);
       } catch {
         return null;
       }
     },
     readInventory: async (contractId) => {
-      const result = await readOnChainStorageInventory(contractId);
+      const result = await staking.readStorageInventory(contractId);
       if (!hasReadValue(result)) return [];
       return result.value.map((item) => ({ key: item.key, present: item.present }));
     },

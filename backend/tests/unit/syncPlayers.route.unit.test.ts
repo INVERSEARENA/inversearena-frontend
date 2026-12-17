@@ -7,20 +7,16 @@
  */
 import { jest } from "@jest/globals";
 
-jest.mock("../../src/services/onChainReader", () => ({
-  readOnChainPlayers: jest.fn(),
-}));
-
 import express from "express";
 import request from "supertest";
 import { createArenasRouter } from "../../src/routes/arenas";
 import { errorHandler } from "../../src/middleware/errorHandler";
 import { prisma } from "../../src/db/prisma";
 import { redis } from "../../src/cache/redisClient";
-import { readOnChainPlayers } from "../../src/services/onChainReader";
+import { ArenaReader } from "../../src/services/chain/arenaReader";
 import { buildProvenance, unavailableRead, verifiedRead } from "../../src/types/onChainRead";
 
-const mockGetOnChainPlayers = readOnChainPlayers as jest.MockedFunction<typeof readOnChainPlayers>;
+const mockGetOnChainPlayers = jest.spyOn(ArenaReader.prototype, "readPlayers");
 
 function verifiedPlayers(players: string[]) {
   return verifiedRead(

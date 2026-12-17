@@ -1,9 +1,6 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
-import {
-  getFactoryArenaPage,
-  FactoryReadError,
-  type FactoryArenaMetadata,
-} from "../services/onChainReader";
+import { getChainReaders } from "../services/chain";
+import { FactoryReadError, type FactoryArenaMetadata } from "../services/chain/factoryReader";
 import {
   backfillRunsTotal,
   backfillArenasDiscoveredTotal,
@@ -32,11 +29,11 @@ const DEFAULT_PAGE_SIZE = 50;
  * multiple scheduled runs — the persisted cursor makes that safe. */
 const DEFAULT_MAX_PAGES_PER_RUN = 20;
 
-/** Signature of `getFactoryArenaPage` (`onChainReader.ts`) — injectable so
+/** Signature of `FactoryReader.getArenaPage` — injectable so
  * unit tests can exercise the worker's own orchestration (cursor advancement,
  * upsert idempotency, error handling) against a stubbed reader without
  * needing a real/simulated Soroban RPC round trip. Defaults to the real
- * `getFactoryArenaPage` in production. */
+ * `FactoryReader` in production. */
 export type FactoryArenaPageReader = (
   factoryContractId: string,
   offset: number,
@@ -93,7 +90,10 @@ export class ArenaBackfillWorker {
   ) {
     this.pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
     this.maxPagesPerRun = options.maxPagesPerRun ?? DEFAULT_MAX_PAGES_PER_RUN;
-    this.readPage = options.readPage ?? getFactoryArenaPage;
+    this.readPage =
+      options.readPage ??
+      ((factoryId, offset, limit) =>
+        getChainReaders().factory.getArenaPage(factoryId, offset, limit));
   }
 
   /**

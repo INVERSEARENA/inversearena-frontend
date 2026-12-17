@@ -7,7 +7,7 @@
  * that file's own doc comment) — keeping this file, and anything that only
  * needs decoding logic (like its own unit tests), independently testable.
  *
- * Deliberately NOT built on `onChainReader.ts`'s `toArenaProjectionEvent`
+ * Deliberately NOT built on `arenaEventDecoder.ts`'s `toArenaProjectionEvent`
  * (the #1382 canonical arena projection): that decoder matches raw event
  * topics against `ARENA_EVENT_TOPICS` (`INIT`, `CFGD`, ..., `RWAYLD` — all
  * uppercase), but the actual deployed arena contract

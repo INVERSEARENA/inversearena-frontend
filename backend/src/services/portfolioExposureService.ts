@@ -6,7 +6,8 @@
  */
 
 import { PrismaClient, type Arena, type Round, type Pool } from "@prisma/client";
-import { readOnChainPlayerCount } from "./onChainReader";
+import { getChainReaders } from "./chain";
+import type { ArenaReader } from "./chain/arenaReader";
 import { hasReadValue } from "../types/onChainRead";
 import { playerLimitsService } from "./playerLimitsService";
 
@@ -34,7 +35,10 @@ export interface PortfolioExposure {
 }
 
 export class PortfolioExposureService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(
+    private prisma: PrismaClient,
+    private readonly arenaReader: Pick<ArenaReader, "readPlayerCount"> = getChainReaders().arena,
+  ) {}
 
   /**
    * Get portfolio-level exposure summary for a user across all active arenas.
@@ -128,7 +132,7 @@ export class PortfolioExposureService {
       let playerCount = 0;
       if (contractAddress) {
         try {
-          const result = await readOnChainPlayerCount(contractAddress);
+          const result = await this.arenaReader.readPlayerCount(contractAddress);
           playerCount = hasReadValue(result)
             ? result.value
             : await this.prisma.pool.count({ where: { arenaId: arena.id } });

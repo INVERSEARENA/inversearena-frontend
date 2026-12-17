@@ -1,6 +1,6 @@
 /**
  * Cross-module integration test for #1391: factory contract reads
- * (onChainReader.getFactoryArenaPage) -> backfill worker orchestration
+ * (FactoryReader.getArenaPage) -> backfill worker orchestration
  * (ArenaBackfillWorker) -> DB upsert, exercised together rather than each
  * module in isolation.
  *
@@ -10,14 +10,15 @@
  * client crashed after the on-chain call but before confirming). The
  * backfill worker must discover the missed arena, leave the already-known
  * one untouched, and produce no duplicate rows — end to end, through the
- * real ScVal encode/decode path (no readPage stub), only the RPC transport
- * itself is stubbed via onChainReader's `setRpcServerForTest` seam.
+ * real ScVal encode/decode path; only the RPC transport the readers are built
+ * on is stubbed.
  */
 import { test } from "node:test";
 import assert from "node:assert";
-import { Address, nativeToScVal, rpc, xdr } from "@stellar/stellar-sdk";
+import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 
-import { setRpcServerForTest } from "../../src/services/onChainReader";
+import { createChainReaders } from "../../src/services/chain";
+import type { ChainRpc } from "../../src/services/chain/contractViewClient";
 import { ArenaBackfillWorker, ARENA_DISCOVERY_CURSOR_ID } from "../../src/workers/arenaBackfillWorker";
 
 process.env.SOROBAN_RPC_URL ??= "https://soroban-testnet.stellar.org";
@@ -70,7 +71,7 @@ function encodeArenaMetadata(a: ArenaFixtureInput): xdr.ScVal {
 /** Stubs the factory's live `get_arenas(offset, limit)` state: two pools
  * exist on-chain (pool_id 1 and 2), mirroring what a real deployment would
  * report regardless of what the backend's DB already knows about. */
-function stubFactoryServer(): rpc.Server {
+function stubFactoryServer(): ChainRpc {
   const allArenas: ArenaFixtureInput[] = [
     {
       arena_address: CONFIRMED_ARENA_ID,
@@ -108,7 +109,7 @@ function stubFactoryServer(): rpc.Server {
         latestLedger: 1,
       };
     },
-  } as unknown as rpc.Server;
+  } as unknown as ChainRpc;
 }
 
 /** In-memory fake Prisma pre-seeded with the "already confirmed via the
@@ -162,17 +163,19 @@ function fakePrismaWithConfirmedArena() {
   return { prisma, arenas, cursors };
 }
 
-test.afterEach(() => {
-  setRpcServerForTest(null);
-});
+function stubbedWorker(prisma: unknown) {
+  const { factory } = createChainReaders(stubFactoryServer());
+  return new ArenaBackfillWorker(prisma as never, FACTORY_ID, {
+    readPage: (...args) => factory.getArenaPage(...args),
+  });
+}
 
 test("integration: backfill discovers a missed arena via the real factory read path, without duplicating the already-confirmed one", async () => {
-  setRpcServerForTest(stubFactoryServer());
   const { prisma, arenas, cursors } = fakePrismaWithConfirmedArena();
 
   assert.strictEqual(arenas.size, 1, "sanity: only the confirmed arena exists before backfill runs");
 
-  const worker = new ArenaBackfillWorker(prisma as never, FACTORY_ID);
+  const worker = stubbedWorker(prisma);
   const result = await worker.run();
 
   assert.strictEqual(result.status, "success");
@@ -201,9 +204,8 @@ test("integration: backfill discovers a missed arena via the real factory read p
 });
 
 test("integration: re-running the backfill after the gap is filled is a true no-op (idempotent across runs)", async () => {
-  setRpcServerForTest(stubFactoryServer());
   const { prisma, arenas } = fakePrismaWithConfirmedArena();
-  const worker = new ArenaBackfillWorker(prisma as never, FACTORY_ID);
+  const worker = stubbedWorker(prisma);
 
   await worker.run();
   assert.strictEqual(arenas.size, 2);

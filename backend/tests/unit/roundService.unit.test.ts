@@ -1,19 +1,16 @@
-import { RoundService } from '../../src/services/roundService';
+import { RoundService, SorobanOnChainReader } from '../../src/services/roundService';
 import type { PlayerChoice } from '../../src/types/round';
 import { Money } from '../../src/types/money';
 
 // computePayouts is private but pure enough to reach via `any` cast.
 // Elimination logic was moved on-chain (#1098), so computeEliminations
 // no longer exists as a local method — those tests have been removed.
-const service = new RoundService({} as any);
-
-jest.mock('../../src/services/onChainReader', () => ({
-  getOnChainActivePlayerIds: jest.fn(),
-  getOnChainWinner: jest.fn(),
-}));
-
-import { getOnChainWinner } from '../../src/services/onChainReader';
-const mockGetOnChainWinner = getOnChainWinner as jest.Mock;
+const mockGetOnChainWinner = jest.fn();
+const service = new RoundService(
+  {} as any,
+  undefined,
+  new SorobanOnChainReader({ arena: { getWinner: mockGetOnChainWinner } } as any),
+);
 
 const ARENA_ID = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
 

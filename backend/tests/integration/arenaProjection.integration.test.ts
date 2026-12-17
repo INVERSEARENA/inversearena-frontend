@@ -1,26 +1,18 @@
 /**
- * Integration test for #1382: onChainReader -> replay -> projection ->
+ * Integration test for #1382: ArenaReader -> replay -> projection ->
  * arenaService, exercised end to end against the real Postgres test DB
- * (the RPC boundary — onChainReader.getArenaEvents — is mocked, since this
+ * (the RPC boundary — ArenaReader.getEvents — is mocked, since this
  * suite runs without a live Soroban RPC endpoint; everything downstream of
  * that boundary, including Prisma persistence, is real).
  */
 import { jest } from "@jest/globals";
 
-jest.mock("../../src/services/onChainReader", () => {
-  const actual = jest.requireActual("../../src/services/onChainReader") as object;
-  return {
-    ...actual,
-    getArenaEvents: jest.fn(),
-  };
-});
-
 import { prisma } from "../../src/db/prisma";
-import { getArenaEvents } from "../../src/services/onChainReader";
+import { ArenaReader } from "../../src/services/chain/arenaReader";
 import { ArenaService } from "../../src/services/arenaService";
 import type { ArenaProjectionEvent } from "../../src/services/projection/arenaEventTypes";
 
-const mockGetArenaEvents = getArenaEvents as jest.MockedFunction<typeof getArenaEvents>;
+const mockGetArenaEvents = jest.spyOn(ArenaReader.prototype, "getEvents");
 
 const NETWORK = "Test SDF Network ; September 2015";
 const ARENA_ID = "CINTEGRATION00000000000000000000000000000000000000000";
@@ -37,7 +29,7 @@ async function cleanupCheckpoint() {
   await prisma.arenaProjectionCheckpoint.deleteMany({ where: { arenaId: ARENA_ID } });
 }
 
-describe("Arena projection integration: onChainReader -> replay -> projection -> arenaService", () => {
+describe("Arena projection integration: ArenaReader -> replay -> projection -> arenaService", () => {
   beforeEach(() => {
     mockGetArenaEvents.mockReset();
   });
@@ -139,7 +131,7 @@ describe("Arena projection integration: onChainReader -> replay -> projection ->
 
     const second = await arenaService.triggerProjectionReplay(ARENA_ID, {});
 
-    // Must have asked onChainReader starting strictly after the checkpoint,
+    // Must have asked ArenaReader starting strictly after the checkpoint,
     // not from genesis again.
     expect(mockGetArenaEvents).toHaveBeenLastCalledWith(
       ARENA_ID,

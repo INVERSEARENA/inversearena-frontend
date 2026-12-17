@@ -1,20 +1,17 @@
 /**
- * Unit tests for getOnChainSnapshotOrThrow (#1408) — the all-or-nothing
+ * Unit tests for ArenaReader.getSnapshotOrThrow (#1408) — the all-or-nothing
  * on-chain read that arenaStatsService's degraded-mode fallback is built on.
  */
-import { test, afterEach } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert";
 import {
   Account,
   nativeToScVal,
   xdr,
 } from "@stellar/stellar-sdk";
-import type { rpc as rpcNs } from "@stellar/stellar-sdk";
 
-import {
-  getOnChainSnapshotOrThrow,
-  setRpcServerForTest,
-} from "../../src/services/onChainReader";
+import { createChainReaders } from "../../src/services/chain";
+import type { ChainRpc } from "../../src/services/chain/contractViewClient";
 
 process.env.SOROBAN_RPC_URL ??= "https://soroban-testnet.stellar.org";
 process.env.STELLAR_NETWORK_PASSPHRASE ??= "Test SDF Network ; September 2015";
@@ -48,15 +45,11 @@ function stubServer(handlers: Record<string, () => xdr.ScVal>) {
       if (!handler) throw new Error(`Unexpected simulated call: ${fn}`);
       return successResult(handler());
     },
-  } as unknown as rpcNs.Server;
+  } as unknown as ChainRpc;
 }
 
-afterEach(() => {
-  setRpcServerForTest(null);
-});
-
-test("getOnChainSnapshotOrThrow: returns playerCount, gameState, and yieldAccrued together on success", async () => {
-  setRpcServerForTest(
+test("getSnapshotOrThrow: returns playerCount, gameState, and yieldAccrued together on success", async () => {
+  const { arena } = createChainReaders(
     stubServer({
       get_player_count: () => nativeToScVal(12, { type: "u32" }),
       game_state: () => nativeToScVal("InProgress", { type: "symbol" }),
@@ -64,15 +57,15 @@ test("getOnChainSnapshotOrThrow: returns playerCount, gameState, and yieldAccrue
     }),
   );
 
-  const snapshot = await getOnChainSnapshotOrThrow(CONTRACT, VAULT);
+  const snapshot = await arena.getSnapshotOrThrow(CONTRACT, VAULT);
 
   assert.strictEqual(snapshot.playerCount, 12);
   assert.strictEqual(snapshot.gameState, "InProgress");
   assert.strictEqual(snapshot.yieldAccrued, 500);
 });
 
-test("getOnChainSnapshotOrThrow: throws (does not default) when any one of the three calls fails", async () => {
-  setRpcServerForTest({
+test("getSnapshotOrThrow: throws (does not default) when any one of the three calls fails", async () => {
+  const { arena } = createChainReaders({
     getAccount: async () => new Account("GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H", "1"),
     simulateTransaction: async (tx: { operations: Array<{ func?: xdr.HostFunction }> }) => {
       const fn = functionNameOf(tx);
@@ -81,20 +74,20 @@ test("getOnChainSnapshotOrThrow: throws (does not default) when any one of the t
       }
       return successResult(nativeToScVal(1, { type: "u32" }));
     },
-  } as unknown as rpcNs.Server);
+  } as unknown as ChainRpc);
 
-  await assert.rejects(() => getOnChainSnapshotOrThrow(CONTRACT, VAULT));
+  await assert.rejects(() => arena.getSnapshotOrThrow(CONTRACT, VAULT));
 });
 
-test("getOnChainSnapshotOrThrow: throws when the RPC server itself is unreachable", async () => {
-  setRpcServerForTest({
+test("getSnapshotOrThrow: throws when the RPC server itself is unreachable", async () => {
+  const { arena } = createChainReaders({
     getAccount: async () => {
       throw new Error("ECONNREFUSED");
     },
     simulateTransaction: async () => {
       throw new Error("unreachable");
     },
-  } as unknown as rpcNs.Server);
+  } as unknown as ChainRpc);
 
-  await assert.rejects(() => getOnChainSnapshotOrThrow(CONTRACT, VAULT), /ECONNREFUSED/);
+  await assert.rejects(() => arena.getSnapshotOrThrow(CONTRACT, VAULT), /ECONNREFUSED/);
 });
