@@ -385,7 +385,8 @@ impl RwaAdapter {
 
     /// Register `strategy` with an allocation cap. `cap_bps` is a fraction of
     /// total strategy assets (`10_000` = 100%). The address must be an
-    /// approved vault on the factory set by `set_factory`.
+    /// approved vault on the factory set by `set_factory`, and must not report a
+    /// vault or token other than this adapter's.
     pub fn add_strategy(env: Env, strategy: Address, cap_bps: u32) -> Result<(), RwaError> {
         let config = RwaStorage::load_config(&env)?;
         config.admin.require_auth();
@@ -396,6 +397,7 @@ impl RwaAdapter {
         if !strategy::ApprovedVaultClient::new(&env, &factory).is_approved_vault(&strategy) {
             return Err(RwaError::StrategyNotApproved);
         }
+        strategy::require_binding(&env, &strategy, &config.stake_token)?;
         let mut list = RwaStorage::load_strategies(&env);
         for record in list.iter() {
             if record.address == strategy {

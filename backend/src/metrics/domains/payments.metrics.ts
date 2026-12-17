@@ -224,3 +224,12 @@ export const feeEligibilityExpiredTotal = createCounter(
   },
   { domain: "payments" },
 );
+
+// #1883: includes repeats caught by the Postgres audit row after a Redis failover
+export const feeEligibilityDoubleConsumeRejectedTotal = createCounter(
+  {
+    name: "fee_eligibility_double_consume_rejected_total",
+    help: "Total number of attempts to consume an already consumed fee sponsorship eligibility",
+  },
+  { domain: "payments" },
+);

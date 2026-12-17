@@ -20,6 +20,14 @@ pub trait Strategy {
     fn total_assets(env: Env) -> i128;
 }
 
+/// Binding views of strategies that fix their vault and token at
+/// initialization (#1882).
+#[contractclient(name = "StrategyBindingClient")]
+pub trait StrategyBinding {
+    fn vault(env: Env) -> Address;
+    fn token(env: Env) -> Address;
+}
+
 /// Same method the factory exposes as `is_approved_vault`.
 #[contractclient(name = "ApprovedVaultClient")]
 pub trait ApprovedVault {
@@ -213,6 +221,20 @@ fn pull(env: &Env, need: i128) -> Result<(), RwaError> {
     } else {
         Ok(())
     }
+}
+
+/// Reject a strategy bound to another vault or holding another token. Comparing
+/// token addresses also rules out a decimals mismatch. The views are optional
+/// in the strategy interface, so a strategy without them is not rejected.
+pub fn require_binding(env: &Env, strategy: &Address, stake_token: &Address) -> Result<(), RwaError> {
+    let client = StrategyBindingClient::new(env, strategy);
+    let wrong_vault =
+        matches!(client.try_vault(), Ok(Ok(vault)) if vault != env.current_contract_address());
+    let wrong_token = matches!(client.try_token(), Ok(Ok(token)) if token != *stake_token);
+    if wrong_vault || wrong_token {
+        return Err(RwaError::StrategyBindingMismatch);
+    }
+    Ok(())
 }
 
 pub fn require_known(list: &Vec<StrategyRecord>, strategy: &Address) -> Result<(), RwaError> {

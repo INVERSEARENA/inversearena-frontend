@@ -2,7 +2,7 @@
 
 use super::*;
 use soroban_sdk::{
-    Env, Address, testutils::Address as _,
+    Env, Address, TryFromVal, Val, testutils::{Address as _, Events as _},
     testutils::{Ledger as _, storage::Persistent as _},
     token::{Client as TokenClient, StellarAssetClient},
 };
@@ -42,6 +42,10 @@ mod mock_staking {
 
         pub fn set_total_shares(env: Env, shares: i128) {
             env.storage().instance().set(&StakKey::TotalShares, &shares);
+        }
+
+        pub fn token(env: Env) -> Address {
+            env.storage().instance().get(&StakKey::Token).unwrap()
         }
 
         pub fn total_shares(env: Env) -> i128 {
@@ -241,17 +245,154 @@ fn test_flush_below_min_defers() {
     assert_eq!(f.router.accumulated_balance(&f.token.address), MIN_FLUSH_AMOUNT - 1);
 }
 
+/// Payload of the router's only event with `topic` in the last invocation.
+fn router_event<T: TryFromVal<Env, Val>>(f: &TestFixture, topic: Symbol) -> Option<T> {
+    let mut found = None;
+    for (contract, topics, data) in f.env.events().all().iter() {
+        let name = topics.get(0).and_then(|t| Symbol::try_from_val(&f.env, &t).ok());
+        if contract == f.router.address && name == Some(topic.clone()) {
+            assert!(found.is_none(), "event emitted more than once");
+            found = T::try_from_val(&f.env, &data).ok();
+        }
+    }
+    found
+}
+
+/// A second fee token, unrelated to staking, with `amount` already received.
+fn receive_other_token(f: &TestFixture, amount: i128) -> TokenClient<'static> {
+    let other = f
+        .env
+        .register_stellar_asset_contract_v2(Address::generate(&f.env))
+        .address();
+    StellarAssetClient::new(&f.env, &other).mint(&f.user, &amount);
+    f.router.receive_fees(&f.user, &other, &amount);
+    TokenClient::new(&f.env, &other)
+}
+
+/// Every unit received is in the router, the treasury or staking, and the
+/// router's bookkeeping matches its real balance.
+fn assert_conserved(f: &TestFixture, received: i128) {
+    let held = f.token.balance(&f.router.address);
+    assert_eq!(f.router.accumulated_balance(&f.token.address), held);
+    assert_eq!(
+        held + f.token.balance(&f.treasury) + f.staking.total_rewards_received(),
+        received
+    );
+}
+
 #[test]
 fn test_flush_when_staking_pool_empty_defers() {
     let f = TestFixture::new(5_000);
-    // Set staking pool shares to 0
     f.staking.set_total_shares(&0i128);
-
     f.router.receive_fees(&f.user, &f.token.address, &MIN_FLUSH_AMOUNT);
-    let result = f.router.try_flush(&f.token.address);
-    assert_eq!(result, Err(Ok(FeeRouterError::StakingPoolEmpty)));
-    // Balance must be preserved (deferred, not consumed)
+
+    f.router.flush(&f.token.address);
+    assert_eq!(
+        router_event::<(Address, i128)>(&f, symbol_short!("FEE_DEFR")),
+        Some((f.token.address.clone(), MIN_FLUSH_AMOUNT))
+    );
+
+    // Nothing moved, however often it is called.
+    f.router.flush(&f.token.address);
     assert_eq!(f.router.accumulated_balance(&f.token.address), MIN_FLUSH_AMOUNT);
+    assert_eq!(f.token.balance(&f.treasury), 0);
+    assert_conserved(&f, MIN_FLUSH_AMOUNT);
+}
+
+#[test]
+fn test_repeat_flush_after_first_staker_splits_deferred_fees() {
+    let f = TestFixture::new(5_000);
+    f.staking.set_total_shares(&0i128);
+    f.router.receive_fees(&f.user, &f.token.address, &2_000_000);
+    f.router.flush(&f.token.address);
+    f.router.receive_fees(&f.user, &f.token.address, &1_000_000);
+
+    f.staking.set_total_shares(&1i128);
+    f.router.flush(&f.token.address);
+
+    assert_eq!(f.staking.total_rewards_received(), 1_500_000);
+    assert_eq!(f.token.balance(&f.treasury), 1_500_000);
+    assert_eq!(f.router.accumulated_balance(&f.token.address), 0);
+}
+
+#[test]
+fn test_flush_non_staking_token_goes_entirely_to_treasury() {
+    let f = TestFixture::new(5_000);
+    let amount = 3_000_001i128;
+    let other = receive_other_token(&f, amount);
+
+    f.router.flush(&other.address);
+    assert_eq!(
+        router_event::<(Address, i128, i128, i128, i128, i128)>(&f, symbol_short!("FEE_FLSH")),
+        Some((other.address.clone(), amount, 0, 0, 0, amount))
+    );
+    assert_eq!(other.balance(&f.treasury), amount);
+    assert_eq!(other.balance(&f.staking.address), 0);
+    assert_eq!(f.router.accumulated_balance(&other.address), 0);
+}
+
+#[test]
+fn test_flush_non_staking_token_ignores_empty_pool() {
+    let f = TestFixture::new(5_000);
+    f.staking.set_total_shares(&0i128);
+    let other = receive_other_token(&f, MIN_FLUSH_AMOUNT);
+    f.router.flush(&other.address);
+    assert_eq!(other.balance(&f.treasury), MIN_FLUSH_AMOUNT);
+}
+
+#[test]
+fn test_flush_rounds_staking_share_down() {
+    let f = TestFixture::new(3_333);
+    let amount = 1_000_001i128; // 333_300.3333 to staking
+    f.router.receive_fees(&f.user, &f.token.address, &amount);
+    f.router.flush(&f.token.address);
+    assert_eq!(f.staking.total_rewards_received(), 333_300);
+    assert_eq!(f.token.balance(&f.treasury), 666_701);
+    assert_conserved(&f, amount);
+}
+
+#[test]
+fn test_flush_uses_token_of_replaced_staking_contract() {
+    let f = TestFixture::new(5_000);
+    f.router.receive_fees(&f.user, &f.token.address, &2_000_000);
+    let other = receive_other_token(&f, 2_000_000);
+
+    // The staking token changes between receive and flush.
+    let next_id = f.env.register(MockStaking, ());
+    let next = MockStakingClient::new(&f.env, &next_id);
+    next.init(&other.address);
+    f.router.set_staking_contract(&next_id);
+
+    f.router.flush(&f.token.address);
+    assert_eq!(f.token.balance(&f.treasury), 2_000_000);
+    assert_eq!(f.staking.total_rewards_received(), 0);
+
+    f.router.flush(&other.address);
+    assert_eq!(next.total_rewards_received(), 1_000_000);
+    assert_eq!(other.balance(&f.treasury), 1_000_000);
+}
+
+#[test]
+fn test_fees_are_conserved_across_deferrals_dust_and_splits() {
+    for share_bps in [0u32, 1, 3_333, 9_999, 10_000] {
+        let f = TestFixture::new(share_bps);
+        let mut received = 0i128;
+        for (amount, shares) in [
+            (MIN_FLUSH_AMOUNT - 1, 1i128), // dust: below the minimum
+            (1_000_003, 0),                // empty pool
+            (7, 0),
+            (1_234_567, 1), // first staker arrives
+            (999_999, 1),   // dust again
+            (5_000_001, 2),
+        ] {
+            f.staking.set_total_shares(&shares);
+            f.router.receive_fees(&f.user, &f.token.address, &amount);
+            received += amount;
+            let _ = f.router.try_flush(&f.token.address);
+            assert_conserved(&f, received);
+        }
+        assert_eq!(f.router.accumulated_balance(&f.token.address), 0);
+    }
 }
 
 #[test]
@@ -450,6 +591,31 @@ fn test_flush_routes_reserve_and_jackpot_slices_with_conservation() {
         amount
     );
     assert_eq!(f.router.accumulated_balance(&f.token.address), 0);
+}
+
+#[test]
+fn test_reserve_share_applies_to_other_tokens_and_waits_for_an_empty_pool() {
+    let f = TestFixture::new(5_000);
+    let reserve = Address::generate(&f.env);
+    f.router.set_reserve(&reserve);
+    f.router.propose_destination_share(&SplitDestination::Reserve, &2_000u32);
+    f.env.ledger().with_mut(|l| {
+        l.timestamp += RESERVE_SHARE_TIMELOCK_SECS + 1;
+    });
+    f.router.commit_destination_share();
+    f.staking.set_total_shares(&0i128);
+
+    // Staking token, empty pool: the reserve share is held back too.
+    f.router.receive_fees(&f.user, &f.token.address, &2_000_000);
+    f.router.flush(&f.token.address);
+    assert_eq!(f.token.balance(&reserve), 0);
+    assert_conserved(&f, 2_000_000);
+
+    // Any other token: no stakers' share, so it is not deferred.
+    let other = receive_other_token(&f, 2_000_000);
+    f.router.flush(&other.address);
+    assert_eq!(other.balance(&reserve), 400_000);
+    assert_eq!(other.balance(&f.treasury), 1_600_000);
 }
 
 #[test]

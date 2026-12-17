@@ -5,6 +5,7 @@ Generated from Rust doc comments in `contract/*/src`. Benchmark crates are exclu
 - [arena](./arena.md)
 - [factory](./factory.md)
 - [fee-router](./fee-router.md)
+- [idle-strategy](./idle-strategy.md)
 - [interfaces](./interfaces.md)
 - [oracle](./oracle.md)
 - [payout](./payout.md)

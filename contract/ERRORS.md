@@ -88,7 +88,7 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 45 | `ArenaAlreadyHasPlayers` | Returned by `configure_player_limits` once at least one player has joined (#1640). Players joined under advertised limits, so those limits are frozen for them: a host must not lower the minimum to start with a smaller field than promised, nor the maximum below the count already present. |
 | 46 | `ResolutionCursorMismatch` | Returned by `resolve_round_page` when `start` is ahead of the persisted cursor (#1639). Tallying or applying out of order would silently skip players, so the gap is refused; replaying a page at or behind the cursor is a no-op instead. |
 | 47 | `ResolutionIncomplete` | Returned by `finalize_resolution` before every resolution page has been applied (#1639), or when no paged resolution has been started. |
-| 48 | `ResolutionInProgress` | Returned by the one-shot `resolve_round` while a paged resolution (#1639) is in progress. Mixing the two would double-apply the round: drive the existing resolution to completion first. |
+| 48 | `MigrationPending` | Returned when a state-changing entrypoint detects a storage layout older than `CURRENT_STORAGE_VERSION` and requires explicit migration. |
 | 49 | `FundsInVault` | Returned by `claim_refund` while the arena's principal is still held by the yield vault because a cancellation-time withdrawal failed (#1631). The arena cannot pay refunds from its own balance until `retry_withdraw` succeeds. Appended; existing ordinals unchanged. |
 | 50 | `NoProtocolAdmin` | Returned by a protocol-only entry point when the arena cannot resolve a protocol admin (#1629). The arena reads its protocol admin from the factory that deployed it, so this means the factory is not a contract, or predates the `admin` view that #1629 added. |
 
@@ -122,6 +122,7 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 24 | `DeprecatedIntegration` | The registry entry exists but is deprecated or disabled, so it is not accepted for a new arena (#1688). Existing arenas that already use it are unaffected. |
 | 25 | `OutstandingLiabilities` | The integration still carries liabilities — indexed pools that are still live, or pools created before the registry tracked them — so it cannot be disabled yet (#1688). The emergency removal path (`remove_approved_vault` and friends) is unaffected by this guard. |
 | 26 | `IntegrationNotApproved` | The entry is not approved, so it cannot be reactivated (#1688). |
+| 27 | `MigrationPending` | — |
 
 ### `fee_router` — `FeeRouterError`
 
@@ -131,12 +132,25 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 2 | `AlreadyInitialized` | — |
 | 3 | `Unauthorized` | — |
 | 4 | `InvalidShareBps` | `staking_share_bps` exceeds `MAX_STAKING_SHARE_BPS`. |
-| 5 | `BelowMinFlushAmount` | Flush amount is below `MIN_FLUSH_AMOUNT`; deferred. |
-| 6 | `StakingPoolEmpty` | The staking pool holds no shares; staking portion is deferred. |
+| 5 | `BelowMinFlushAmount` | Flush amount is below `MIN_FLUSH_AMOUNT`; the balance is preserved. |
+| 6 | `StakingPoolEmpty` | No longer returned: since #1884 a flush against an empty staking pool succeeds and emits `FEE_DEFR`. The code stays reserved. |
 | 7 | `ArithmeticOverflow` | A checked arithmetic operation would overflow or underflow i128. |
 | 8 | `NoPendingShareChange` | No pending share change has been proposed. |
 | 9 | `TimelockNotExpired` | The timelock on the pending share change has not yet elapsed. |
 | 10 | `NoPendingAdmin` | `new_admin` has not been proposed yet. |
+| 11 | `InvalidSplitBps` | A committed split would route more than 100% of a flush to staking + reserve + jackpot (#1901, #1903). Conservation guard. |
+| 12 | `DestinationNotSet` | A destination's share is non-zero but its contract address has not been configured. The flush defers (balance preserved) rather than silently re-routing that slice to the treasury. |
+| 13 | `NoPendingDestinationShare` | No timelocked destination-share change has been proposed. |
+
+### `idle_strategy` — `StrategyError`
+
+| Code | Variant | Meaning |
+| --- | --- | --- |
+| 1 | `NotInitialized` | `initialize` has not been called yet. |
+| 2 | `AlreadyInitialized` | The vault and token are already bound. |
+| 3 | `Unauthorized` | `initialize` was called with an admin other than the one bound at deployment. |
+| 4 | `NotVault` | `deposit` was called by an address other than the bound vault. |
+| 5 | `InvalidAmount` | The amount was zero or negative. |
 
 ### `oracle` — `OracleError`
 
@@ -148,10 +162,12 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 4 | `NoPendingAdmin` | — |
 | 5 | `DeltaTooLarge` | `\|new_rate - current_rate\| > max_delta_bps`. |
 | 6 | `DelayTooLong` | `activation_delay` (or a scheduled value) exceeds the hard bound. |
-| 7 | `NotReporter` | `submit_rate` called by an address that is not in the reporter set (#1578). |
-| 8 | `ReporterExists` | `add_reporter` called with an address already in the set (#1578). |
-| 9 | `ReporterLimitReached` | `add_reporter` would grow the set beyond `MAX_REPORTERS` (#1578). |
-| 10 | `InvalidQuorum` | `set_quorum` with `quorum == 0` or above `MAX_REPORTERS` (#1578). |
+| 7 | `NotReporter` | `submit_rate` called by an address that is not in the reporter set. |
+| 8 | `ReporterExists` | `add_reporter` called with an address already in the set. |
+| 9 | `ReporterLimitReached` | `add_reporter` would grow the set beyond `MAX_REPORTERS`. |
+| 10 | `InvalidQuorum` | `set_quorum` with `quorum == 0` or above `MAX_REPORTERS`. |
+| 11 | `MigrationPending` | — |
+| 12 | `Unauthorized` | — |
 
 ### `payout` — `PayoutError`
 
@@ -177,6 +193,7 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 21 | `NoPendingCap` | `apply_daily_cap` was called with no cap increase pending (#1632). |
 | 22 | `CapTimelockPending` | The cap increase's timelock has not elapsed yet (#1632). |
 | 23 | `InvalidCap` | A daily cap must be positive (#1632). |
+| 24 | `MigrationPending` | Storage layout requires explicit migration. |
 
 ### `rwa_adapter` — `RwaError`
 
@@ -192,6 +209,13 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 8 | `InvalidAmount` | — |
 | 9 | `NoPendingAdmin` | Returned when no admin transfer proposal is pending. |
 | 10 | `NotAdmin` | Returned when a non-admin caller attempts to propose a new admin. |
+| 11 | `NotAuthorized` | Only the admin may fund the yield reserve (#1628). |
+| 12 | `MigrationPending` | — |
+| 13 | `StrategyNotApproved` | Strategy address is not an approved vault on the factory (#1848). |
+| 14 | `StrategyNotEmpty` | `remove_strategy` was called while the strategy still holds assets. |
+| 15 | `CapExceeded` | Deposit or rebalance would push a strategy past its allocation cap. |
+| 16 | `UnknownStrategy` | Strategy address is not registered on this adapter. |
+| 17 | `StrategyBindingMismatch` | The strategy reports a different vault or token than this adapter's, so it would reject deposits or distort share pricing (#1882). |
 
 ### `staking` — `StakingError`
 
@@ -207,6 +231,8 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 8 | `NoSharesOutstanding` | No shares outstanding — division by zero prevented (#1011). |
 | 9 | `NoPendingAdmin` | No pending admin transfer has been proposed. |
 | 10 | `ArithmeticOverflow` | A checked arithmetic operation on total_staked, total_shares, or a position's amount/shares would overflow or underflow i128 (#1362). |
+| 11 | `MigrationPending` | — |
+| 12 | `Unauthorized` | — |
 
 <!-- END GENERATED CONTRACT ERRORS -->
 

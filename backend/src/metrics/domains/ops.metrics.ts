@@ -384,6 +384,16 @@ export const cacheRequestsTotal = createCounter(
   { domain: "ops" },
 );
 
+// #1881: webhook deliveries refused by the SSRF guard (utils/netGuard.ts)
+export const webhookSsrfBlockedTotal = createCounter(
+  {
+    name: "webhook_ssrf_blocked_total",
+    help: "Webhook deliveries refused because the destination is not allowed, by reason",
+    labelNames: ["reason"],
+  },
+  { domain: "ops" },
+);
+
 // #1834: Event-loop lag histogram exported as a metric
 export const eventLoopLagSeconds = createHistogram(
   {
