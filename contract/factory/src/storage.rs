@@ -56,6 +56,8 @@ pub enum DataKey {
     StorageVersion,
     /// #1924: Account allowed to push refunds on every arena, besides the admin.
     RefundKeeper,
+    /// #1925: Neutral account that hosts every 1v1 challenge arena.
+    ChallengeHost,
 }
 
 #[contracttype]
@@ -134,6 +136,17 @@ impl FactoryStorage {
 
     pub fn load_refund_keeper(env: &Env) -> Option<Address> {
         env.storage().instance().get(&DataKey::RefundKeeper)
+    }
+
+    pub fn save_challenge_host(env: &Env, host: Option<Address>) {
+        match host {
+            Some(host) => env.storage().instance().set(&DataKey::ChallengeHost, &host),
+            None => env.storage().instance().remove(&DataKey::ChallengeHost),
+        }
+    }
+
+    pub fn load_challenge_host(env: &Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::ChallengeHost)
     }
 
     pub fn save_pending_admin(env: &Env, admin: &Address) {

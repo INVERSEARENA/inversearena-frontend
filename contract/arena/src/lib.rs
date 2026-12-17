@@ -17,6 +17,8 @@ const COMMIT_DOMAIN: &[u8] = b"IA_COMMIT_V1";
 #[cfg(test)]
 mod auth_tests;
 #[cfg(test)]
+mod challenge_tests;
+#[cfg(test)]
 mod commitment_vectors;
 #[cfg(test)]
 mod conservation_tests;
@@ -94,7 +96,9 @@ pub const MAX_PLAYERS_ALLOWED: u32 = 100;
 /// Bumped to 9 for #1901: adds `top_up_settlement(caller, amount)` and
 /// `get_settlement_top_up`, so the shortfall reserve can fund an arena's
 /// settlement pool and `claim` pays the accepted top-ups to the winner.
-/// Bumped to 10 for #1924: adds `refund_batch(caller, players)`.
+/// Bumped to 10 for #1924 and #1925: adds `refund_batch(caller, players)`,
+/// `configure_challenge`, and the `game_state`, `get_player_count` and
+/// `get_winner` views the backend already reads.
 const CONTRACT_VERSION: u32 = 10;
 const UPGRADE_TIMELOCK_SECONDS: u64 = 86_400; // 1 day
 /// Maximum allowed platform fee: 1000 bps (10%). Enforced by `update_platform_fee`.
@@ -448,6 +452,31 @@ impl ArenaContract {
         Ok(())
     }
 
+    /// Turn a new arena into a 1v1 challenge (#1925): hand it to the neutral
+    /// `host` that runs challenges, since neither player may hold the host's
+    /// powers over the other, and restrict it to `players`. An empty list
+    /// leaves the second seat open to anyone with the link.
+    ///
+    /// Only the deploying factory may call this, before anyone has joined.
+    pub fn configure_challenge(
+        env: Env,
+        host: Address,
+        players: Vec<Address>,
+    ) -> Result<(), ArenaError> {
+        ArenaStorage::require_current_storage_version(&env)?;
+        let mut config = ArenaStorage::load_config(&env)?;
+        config.factory.require_auth();
+        if config.state != GameState::Open || config.player_count != 0 {
+            return Err(ArenaError::InvalidGameState);
+        }
+        config.admin = host;
+        ArenaStorage::save_config(&env, &config);
+        if !players.is_empty() {
+            ArenaStorage::save_allowed_players(&env, &players);
+        }
+        Ok(())
+    }
+
     /// Configure the number of choices for a newly-created arena. The factory
     /// is the only caller and sets this before the arena is available to players.
     pub fn set_option_count(env: Env, option_count: u32) -> Result<(), ArenaError> {
@@ -644,6 +673,9 @@ impl ArenaContract {
         }
         if ArenaStorage::is_player_banned(env, player) {
             return Err(ArenaError::PlayerBanned);
+        }
+        if ArenaStorage::load_allowed_players(env).is_some_and(|allowed| !allowed.contains(player)) {
+            return Err(ArenaError::NotInvited);
         }
         // Reject a second join by the same player: charging the entry fee twice
         // and inflating the player count would corrupt the game. A player who
@@ -1032,6 +1064,21 @@ impl ArenaContract {
         ArenaStorage::load_config(&env)
             .map(|c| c.player_count)
             .unwrap_or(0)
+    }
+
+    /// Same value as `player_count`, under the name off-chain readers use.
+    pub fn get_player_count(env: Env) -> u32 {
+        Self::player_count(env)
+    }
+
+    /// The arena's lifecycle state.
+    pub fn game_state(env: Env) -> Result<GameState, ArenaError> {
+        Ok(ArenaStorage::peek_config(&env)?.state)
+    }
+
+    /// The winner, or `None` until the final round has resolved.
+    pub fn get_winner(env: Env) -> Option<Address> {
+        ArenaStorage::peek_winner(&env)
     }
 
     /// Return every per-player fact needed to gate arena actions in one read

@@ -178,4 +178,6 @@ pub enum FactoryError {
     /// The entry is not approved, so it cannot be reactivated (#1688).
     IntegrationNotApproved = 26,
     MigrationPending = 27,
+    /// No neutral host is configured to run 1v1 challenges (#1925).
+    ChallengesDisabled = 28,
 }

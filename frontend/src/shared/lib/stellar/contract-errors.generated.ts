@@ -11,8 +11,6 @@ export const CONTRACT_ERRORS = {
     enumName: "ArenaError",
     codes: {
       1: "Unauthorized",
-      2: "CannotCancelStartedGame",
-      3: "NotInitialised",
       4: "RoundNotActive",
       5: "RoundNotStarted",
       6: "GracePeriodNotElapsed",
@@ -60,6 +58,8 @@ export const CONTRACT_ERRORS = {
       48: "MigrationPending",
       49: "FundsInVault",
       50: "NoProtocolAdmin",
+      51: "InvalidSettlementTopUp",
+      52: "NotInvited",
     },
   },
   factory: {
@@ -92,6 +92,7 @@ export const CONTRACT_ERRORS = {
       25: "OutstandingLiabilities",
       26: "IntegrationNotApproved",
       27: "MigrationPending",
+      28: "ChallengesDisabled",
     },
   },
   fee_router: {
@@ -110,6 +111,11 @@ export const CONTRACT_ERRORS = {
       11: "InvalidSplitBps",
       12: "DestinationNotSet",
       13: "NoPendingDestinationShare",
+      14: "Paused",
+      15: "MigrationPending",
+      16: "NoPendingUpgrade",
+      17: "UpgradeTimelockPending",
+      18: "UpgradeHashMismatch",
     },
   },
   idle_strategy: {
@@ -165,6 +171,21 @@ export const CONTRACT_ERRORS = {
       24: "MigrationPending",
     },
   },
+  reserve: {
+    enumName: "ReserveError",
+    codes: {
+      1: "NotInitialized",
+      2: "AlreadyInitialized",
+      3: "Unauthorized",
+      4: "InvalidAmount",
+      5: "InvalidCap",
+      6: "PerArenaCapExceeded",
+      7: "DailyCapExceeded",
+      8: "InsufficientBalance",
+      9: "ArithmeticOverflow",
+      10: "NoPendingAdmin",
+    },
+  },
   rwa_adapter: {
     enumName: "RwaError",
     codes: {
@@ -185,6 +206,10 @@ export const CONTRACT_ERRORS = {
       15: "CapExceeded",
       16: "UnknownStrategy",
       17: "StrategyBindingMismatch",
+      18: "StrategyOverReported",
+      19: "StrategyDepositMismatch",
+      20: "FeeOnTransferToken",
+      21: "StrategyShortPaid",
     },
   },
   staking: {

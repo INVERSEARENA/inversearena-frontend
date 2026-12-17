@@ -575,6 +575,10 @@ pub enum ArenaError {
     /// settlement pool, so accepting it would silently strand the reserve's
     /// funds inside a finished arena.
     InvalidSettlementTopUp = 51,
+
+    /// Returned when joining a 1v1 challenge that was sent to someone else
+    /// (#1925).
+    NotInvited = 52,
 }
 
 /// Stage of the paged `resolve_round` pipeline (#1639).

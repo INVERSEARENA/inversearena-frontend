@@ -17,184 +17,214 @@
   },
   "benchmarks": {
     "arena/claim_refund@10": {
-      "instructions": 19433078,
-      "mem_bytes": 6240031,
+      "instructions": 20848023,
+      "mem_bytes": 6527898,
       "read_entries": 11,
       "write_entries": 5,
-      "read_bytes": 216660,
+      "read_bytes": 236244,
       "write_bytes": 660,
       "events_bytes": 380,
-      "fee_stroops": 6795739
+      "fee_stroops": 6833434
     },
     "arena/claim@10": {
-      "instructions": 57725529,
-      "mem_bytes": 21890971,
-      "read_entries": 19,
+      "instructions": 60783762,
+      "mem_bytes": 22519468,
+      "read_entries": 20,
       "write_entries": 11,
-      "read_bytes": 305808,
+      "read_bytes": 331220,
       "write_bytes": 2416,
       "events_bytes": 984,
-      "fee_stroops": 5674501
+      "fee_stroops": 5732719
     },
     "arena/claim@50": {
-      "instructions": 58900355,
-      "mem_bytes": 22818491,
-      "read_entries": 19,
+      "instructions": 62036751,
+      "mem_bytes": 23476908,
+      "read_entries": 20,
       "write_entries": 11,
-      "read_bytes": 305808,
+      "read_bytes": 331220,
       "write_bytes": 2416,
       "events_bytes": 984,
-      "fee_stroops": 5677438
+      "fee_stroops": 5735851
     },
     "arena/claim@100": {
-      "instructions": 60353081,
-      "mem_bytes": 23982107,
-      "read_entries": 19,
+      "instructions": 63564361,
+      "mem_bytes": 24678060,
+      "read_entries": 20,
       "write_entries": 11,
-      "read_bytes": 305808,
+      "read_bytes": 331220,
       "write_bytes": 2416,
       "events_bytes": 984,
-      "fee_stroops": 5681070
+      "fee_stroops": 5739670
     },
     "arena/join_arena@10": {
-      "instructions": 37018057,
-      "mem_bytes": 12746526,
-      "read_entries": 20,
+      "instructions": 39283894,
+      "mem_bytes": 13151680,
+      "read_entries": 21,
       "write_entries": 16,
-      "read_bytes": 307020,
+      "read_bytes": 332432,
       "write_bytes": 3976,
       "events_bytes": 764,
-      "fee_stroops": 11935338
+      "fee_stroops": 11991574
     },
     "arena/join_arena@50": {
-      "instructions": 37860306,
-      "mem_bytes": 13252766,
-      "read_entries": 20,
+      "instructions": 40120013,
+      "mem_bytes": 13657920,
+      "read_entries": 21,
       "write_entries": 16,
-      "read_bytes": 310220,
+      "read_bytes": 335632,
       "write_bytes": 7176,
       "events_bytes": 764,
-      "fee_stroops": 11980524
+      "fee_stroops": 12036746
     },
     "arena/join_arena@100": {
-      "instructions": 38819797,
-      "mem_bytes": 13868846,
-      "read_entries": 20,
+      "instructions": 41083478,
+      "mem_bytes": 14274000,
+      "read_entries": 21,
       "write_entries": 16,
-      "read_bytes": 310220,
+      "read_bytes": 335632,
       "write_bytes": 7176,
       "events_bytes": 764,
-      "fee_stroops": 11982923
+      "fee_stroops": 12039154
+    },
+    "arena/refund_batch@1": {
+      "instructions": 37382707,
+      "mem_bytes": 12101967,
+      "read_entries": 12,
+      "write_entries": 5,
+      "read_bytes": 236368,
+      "write_bytes": 660,
+      "events_bytes": 380,
+      "fee_stroops": 6881237
+    },
+    "arena/refund_batch@10": {
+      "instructions": 44021302,
+      "mem_bytes": 12997413,
+      "read_entries": 30,
+      "write_entries": 23,
+      "read_bytes": 240112,
+      "write_bytes": 3936,
+      "events_bytes": 3800,
+      "fee_stroops": 51760452
+    },
+    "arena/refund_batch@20": {
+      "instructions": 52911646,
+      "mem_bytes": 14683193,
+      "read_entries": 50,
+      "write_entries": 43,
+      "read_bytes": 244272,
+      "write_bytes": 7576,
+      "events_bytes": 7600,
+      "fee_stroops": 101630032
     },
     "arena/resolve_round@10": {
-      "instructions": 80990716,
-      "mem_bytes": 25947389,
+      "instructions": 86217556,
+      "mem_bytes": 26661999,
       "read_entries": 29,
       "write_entries": 51,
-      "read_bytes": 311596,
+      "read_bytes": 337044,
       "write_bytes": 6572,
       "events_bytes": 3760,
-      "fee_stroops": 67856486
+      "fee_stroops": 67913938
     },
     "arena/resolve_round@50": {
-      "instructions": 157614986,
-      "mem_bytes": 40442769,
+      "instructions": 170711325,
+      "mem_bytes": 41271939,
       "read_entries": 29,
       "write_entries": 211,
-      "read_bytes": 336556,
+      "read_bytes": 362004,
       "write_bytes": 24812,
       "events_bytes": 16880,
-      "fee_stroops": 212190526
+      "fee_stroops": 212267652
     },
     "arena/resolve_round@100": {
-      "instructions": 322882190,
-      "mem_bytes": 80279240,
+      "instructions": 345864488,
+      "mem_bytes": 81251950,
       "read_entries": 30,
       "write_entries": 412,
-      "read_bytes": 367972,
+      "read_bytes": 393420,
       "write_bytes": 47612,
       "events_bytes": 33280,
-      "fee_stroops": 392804671
+      "fee_stroops": 392906512
     },
     "arena/reveal_choice@10": {
-      "instructions": 19240882,
-      "mem_bytes": 6172427,
-      "read_entries": 11,
+      "instructions": 20776880,
+      "mem_bytes": 6462314,
+      "read_entries": 12,
       "write_entries": 2,
-      "read_bytes": 216028,
+      "read_bytes": 235852,
       "write_bytes": 240,
       "events_bytes": 180,
-      "fee_stroops": 1826486
+      "fee_stroops": 1871152
     },
     "arena/reveal_choice@50": {
-      "instructions": 19489168,
-      "mem_bytes": 6335627,
-      "read_entries": 11,
+      "instructions": 21029198,
+      "mem_bytes": 6625514,
+      "read_entries": 12,
       "write_entries": 2,
-      "read_bytes": 216028,
+      "read_bytes": 235852,
       "write_bytes": 240,
       "events_bytes": 180,
-      "fee_stroops": 1827106
+      "fee_stroops": 1871782
     },
     "arena/reveal_choice@100": {
-      "instructions": 19776533,
-      "mem_bytes": 6540443,
-      "read_entries": 11,
+      "instructions": 21324943,
+      "mem_bytes": 6830330,
+      "read_entries": 12,
       "write_entries": 2,
-      "read_bytes": 216028,
+      "read_bytes": 235852,
       "write_bytes": 240,
       "events_bytes": 180,
-      "fee_stroops": 1827825
+      "fee_stroops": 1872522
     },
     "arena/submit_commitment@10": {
-      "instructions": 18925283,
-      "mem_bytes": 6160820,
-      "read_entries": 9,
+      "instructions": 20444753,
+      "mem_bytes": 6450657,
+      "read_entries": 10,
       "write_entries": 2,
-      "read_bytes": 215844,
+      "read_bytes": 235668,
       "write_bytes": 256,
       "events_bytes": 152,
-      "fee_stroops": 1813592
+      "fee_stroops": 1858216
     },
     "arena/submit_commitment@50": {
-      "instructions": 19145189,
-      "mem_bytes": 6307700,
-      "read_entries": 9,
+      "instructions": 20663859,
+      "mem_bytes": 6597537,
+      "read_entries": 10,
       "write_entries": 2,
-      "read_bytes": 215844,
+      "read_bytes": 235668,
       "write_bytes": 256,
       "events_bytes": 152,
-      "fee_stroops": 1814141
+      "fee_stroops": 1858764
     },
     "arena/submit_commitment@100": {
-      "instructions": 19419375,
-      "mem_bytes": 6492116,
-      "read_entries": 9,
+      "instructions": 20937037,
+      "mem_bytes": 6781953,
+      "read_entries": 10,
       "write_entries": 2,
-      "read_bytes": 215844,
+      "read_bytes": 235668,
       "write_bytes": 256,
       "events_bytes": 152,
-      "fee_stroops": 1814827
+      "fee_stroops": 1859447
     },
     "staking/stake@2": {
-      "instructions": 5437292,
-      "mem_bytes": 2113075,
+      "instructions": 5495293,
+      "mem_bytes": 2123565,
       "read_entries": 8,
       "write_entries": 5,
-      "read_bytes": 39412,
+      "read_bytes": 39752,
       "write_bytes": 992,
       "events_bytes": 396,
-      "fee_stroops": 8826845
+      "fee_stroops": 8827583
     },
     "staking/unstake@2": {
-      "instructions": 5463710,
-      "mem_bytes": 2110391,
+      "instructions": 5521703,
+      "mem_bytes": 2120881,
       "read_entries": 8,
       "write_entries": 5,
-      "read_bytes": 39620,
+      "read_bytes": 39960,
       "write_bytes": 992,
       "events_bytes": 396,
-      "fee_stroops": 1506296
+      "fee_stroops": 1507034
     }
   }
 }

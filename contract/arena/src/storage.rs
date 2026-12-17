@@ -105,6 +105,8 @@ pub(crate) enum DataKey {
     ExtraLifeEnabled,
     /// Whether this player has already used the arena's one-time extra life.
     ExtraLifeUsed(Address),
+    /// The only addresses that may join (#1925). Absent means anyone may.
+    AllowedPlayers,
 }
 
 pub struct ArenaRepository<'a> {
@@ -1171,6 +1173,18 @@ impl ArenaStorage {
             .persistent()
             .set(&DataKey::StartDeadline, &deadline);
         Self::extend_persistent_ttl(env, &DataKey::StartDeadline);
+    }
+
+    pub fn save_allowed_players(env: &Env, players: &Vec<Address>) {
+        env.storage()
+            .persistent()
+            .set(&DataKey::AllowedPlayers, players);
+        Self::extend_persistent_ttl(env, &DataKey::AllowedPlayers);
+    }
+
+    pub fn load_allowed_players(env: &Env) -> Option<Vec<Address>> {
+        Self::extend_persistent_ttl_if_exists(env, &DataKey::AllowedPlayers);
+        env.storage().persistent().get(&DataKey::AllowedPlayers)
     }
 
     pub fn load_start_deadline(env: &Env) -> u64 {
