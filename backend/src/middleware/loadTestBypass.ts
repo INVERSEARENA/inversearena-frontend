@@ -13,6 +13,7 @@
  */
 
 import { timingSafeEqual } from "node:crypto";
+import { env } from "../config/env";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 
 declare global {
@@ -32,8 +33,8 @@ const MIN_KEY_LENGTH = 16;
  * Call once from app bootstrap before mounting any middleware.
  */
 export function assertNoTestBypassInProduction(): void {
-  if (process.env.NODE_ENV !== "production") return;
-  if (process.env.LOAD_TEST_BYPASS_KEY) {
+  if (env.NODE_ENV !== "production") return;
+  if (env.LOAD_TEST_BYPASS_KEY) {
     throw new Error(
       "[FATAL] LOAD_TEST_BYPASS_KEY must not be set in production. " +
         "Remove this variable and restart.",
@@ -63,7 +64,7 @@ export function createLoadTestBypassMiddleware(): RequestHandler {
   // Refuse to arm the bypass in production (#1784).
   assertNoTestBypassInProduction();
 
-  const bypassKey = process.env.LOAD_TEST_BYPASS_KEY ?? "";
+  const bypassKey = env.LOAD_TEST_BYPASS_KEY ?? "";
 
   if (!bypassKey || bypassKey.length < MIN_KEY_LENGTH) {
     return (_req: Request, _res: Response, next: NextFunction) => next();

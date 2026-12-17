@@ -6,6 +6,7 @@
  */
 
 import { Worker, type Job } from 'bullmq';
+import { env } from '../config/env';
 import { PrismaClient } from '@prisma/client';
 import type { ProofGenerationJob, ProofGenerationResult } from '../types/proof';
 import { AsyncProofBundleService } from '../services/asyncProofBundleService';
@@ -25,7 +26,7 @@ export function startProofWorker(
 ): Worker<ProofGenerationJob> {
   const {
     concurrency = 2, // Low concurrency for CPU-intensive hashing
-    redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379',
+    redisUrl = env.REDIS_URL ?? 'redis://localhost:6379',
   } = config;
 
   const storage = new ProofStorageService();

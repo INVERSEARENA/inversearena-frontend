@@ -629,14 +629,14 @@ impl FactoryContract {
         FactoryStorage::is_globally_paused(&env)
     }
 
-    /// Set or clear the account that may push refunds on every arena this
-    /// factory deployed, through `ArenaContract::refund_batch` (#1924).
-    ///
-    /// The keeper can only send a cancelled arena's refunds to the players (or
-    /// sponsors) they already belong to, so a hot key is acceptable here.
-    ///
-    /// # Events
-    /// Emits `KEEPER` with the new keeper, or `None` when cleared.
+    /// Set or clear the account that may push refunds (#1924).
+    // It may call `ArenaContract::refund_batch` on every arena this factory deployed.
+    //
+    // The keeper can only send a cancelled arena's refunds to the players (or
+    // sponsors) they already belong to, so a hot key is acceptable here.
+    //
+    // # Events
+    // Emits `KEEPER` with the new keeper, or `None` when cleared.
     pub fn set_refund_keeper(env: Env, keeper: Option<Address>) -> Result<(), FactoryError> {
         FactoryStorage::require_current_storage_version(&env)?;
         Self::require_admin(&env)?;
@@ -650,12 +650,12 @@ impl FactoryContract {
         FactoryStorage::load_refund_keeper(&env)
     }
 
-    /// Set or clear the neutral account that hosts 1v1 challenges (#1925):
-    /// it starts and resolves their rounds. Clearing it stops new challenges;
-    /// existing ones keep the host they were created with.
-    ///
-    /// # Events
-    /// Emits `CHL_HOST` with the new host, or `None` when cleared.
+    /// Set or clear the neutral account that hosts 1v1 challenges (#1925).
+    // It starts and resolves their rounds. Clearing it stops new challenges;
+    // existing ones keep the host they were created with.
+    //
+    // # Events
+    // Emits `CHL_HOST` with the new host, or `None` when cleared.
     pub fn set_challenge_host(env: Env, host: Option<Address>) -> Result<(), FactoryError> {
         FactoryStorage::require_current_storage_version(&env)?;
         Self::require_admin(&env)?;
@@ -734,24 +734,24 @@ impl FactoryContract {
     }
 
     /// Challenge one opponent to a 1v1 arena (#1925).
-    ///
-    /// Deploys a two-player pool and seats the challenger in the same call, so
-    /// their entry fee is escrowed from the start. With an `opponent`, only the
-    /// two players may join; without one, the second seat goes to whoever joins
-    /// first. If nobody does by `start_deadline`, `cancel_unstarted` makes the
-    /// stake refundable.
-    ///
-    /// Differs from `create_pool` in who holds the host's powers: the factory's
-    /// `challenge_host`, because a player who could ban or cancel on the other
-    /// would not be playing fair. Challengers therefore need no host whitelist
-    /// entry and lock no creator stake beyond their own entry fee. They are
-    /// still bound by `max_active_pools`.
-    ///
-    /// # Errors
-    /// - `FactoryError::ChallengesDisabled` while no `challenge_host` is set.
-    /// - `FactoryError::InvalidConfig` unless `min_players` and `max_players`
-    ///   are both 2, and when challenging oneself.
-    /// - Otherwise as `create_pool`.
+    //
+    // Deploys a two-player pool and seats the challenger in the same call, so
+    // their entry fee is escrowed from the start. With an `opponent`, only the
+    // two players may join; without one, the second seat goes to whoever joins
+    // first. If nobody does by `start_deadline`, `cancel_unstarted` makes the
+    // stake refundable.
+    //
+    // Differs from `create_pool` in who holds the host's powers: the factory's
+    // `challenge_host`, because a player who could ban or cancel on the other
+    // would not be playing fair. Challengers therefore need no host whitelist
+    // entry and lock no creator stake beyond their own entry fee. They are
+    // still bound by `max_active_pools`.
+    //
+    // # Errors
+    // - `FactoryError::ChallengesDisabled` while no `challenge_host` is set.
+    // - `FactoryError::InvalidConfig` unless `min_players` and `max_players`
+    //   are both 2, and when challenging oneself.
+    // - Otherwise as `create_pool`.
     pub fn create_challenge(
         env: Env,
         challenger: Address,

@@ -9,6 +9,7 @@
  */
 
 import type { PrismaClient } from "@prisma/client";
+import { env } from "../config/env";
 import { AuditLogModel } from "../db/models/auditLog.model";
 import { prisma } from "../db/prisma";
 import { logger } from "../utils/logger";
@@ -113,7 +114,7 @@ export class PlayerLimitsService {
   ) {
     this.now = options.now ?? (() => new Date());
     const hours = options.increaseCooldownHours ?? Number(
-      process.env.PLAYER_LIMITS_INCREASE_COOLDOWN_HOURS ?? DEFAULT_COOLDOWN_HOURS,
+      env.PLAYER_LIMITS_INCREASE_COOLDOWN_HOURS ?? DEFAULT_COOLDOWN_HOURS,
     );
     this.cooldownMs = Math.max(0, hours) * 60 * 60 * 1000;
   }

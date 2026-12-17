@@ -9,6 +9,7 @@
  */
 
 import { Worker, type Job } from 'bullmq';
+import { env } from '../config/env';
 import type { PushJobData } from '../types/push';
 import type { PushService } from '../services/pushService';
 import { PUSH_QUEUE } from '../queues/pushQueue';
@@ -26,7 +27,7 @@ export function startPushWorker(
 ): Worker<PushJobData> {
   const {
     concurrency = 10, // Default: 10 concurrent push notifications
-    redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379',
+    redisUrl = env.REDIS_URL ?? 'redis://localhost:6379',
     onSubscriptionPrune,
   } = config;
 

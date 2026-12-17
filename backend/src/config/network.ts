@@ -1,5 +1,6 @@
 import { getStellarConfig } from "./stellarConfig";
+import { env } from "./env";
 
 export function getConfiguredNetwork(): string {
-  return process.env.STELLAR_NETWORK_PASSPHRASE?.trim() || getStellarConfig().networkPassphrase;
+  return env.STELLAR_NETWORK_PASSPHRASE?.trim() || getStellarConfig().networkPassphrase;
 }

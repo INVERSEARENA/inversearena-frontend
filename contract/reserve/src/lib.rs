@@ -187,7 +187,7 @@ impl ReserveContract {
     // ── Governance ─────────────────────────────────────────────────────────────
 
     /// Set the cover caps (admin only). Both must be non-negative and within
-    /// [`MAX_CAP_ATOMIC`]; lowering them never affects covers already paid.
+    /// `MAX_CAP_ATOMIC`; lowering them never affects covers already paid.
     pub fn set_caps(
         env: Env,
         per_arena_cap_atomic: i128,
