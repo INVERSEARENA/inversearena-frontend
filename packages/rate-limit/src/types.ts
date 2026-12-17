@@ -8,7 +8,8 @@ export type RouteClass =
   | "SIMULATIONS"
   | "ADMIN_WALLET_ROLE"
   | "ARENA_CHAT_USER"
-  | "ARENA_CHAT_ARENA";
+  | "ARENA_CHAT_ARENA"
+  | "EMAIL_VERIFICATION";
 
 export interface RateLimitPolicyConfig {
   keyPrefix: string;

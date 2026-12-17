@@ -6,6 +6,7 @@
 
 import type { Request, Response } from "express";
 import { subscribeArena } from "../cache/arenaPoller";
+import { renewSseLease } from "../middleware/sseConnectionLimit";
 import type { ArenaService } from "../services/arenaService";
 import { arenaStreamResyncsTotal } from "../utils/metrics";
 
@@ -24,6 +25,7 @@ export class ArenaStreamController {
 
     const sendEvent = (event: string, payload: unknown, sequence?: number): void => {
       if (res.writableEnded) return;
+      if (event === "__heartbeat") renewSseLease(res);
       if (sequence !== undefined) res.write(`id: ${sequence}\n`);
       res.write(`event: ${event}\n`);
       res.write(`data: ${JSON.stringify(payload)}\n\n`);

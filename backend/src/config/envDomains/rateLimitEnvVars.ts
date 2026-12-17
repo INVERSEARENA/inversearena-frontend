@@ -25,14 +25,28 @@ export const rateLimitEnvVars = {
   ...rateLimit("transaction simulations", "SIMULATION", 5, 60),
   SSE_MAX_CONNECTIONS_PER_IP: {
     section: "Rate limiting",
-    description: "Active SSE streams accepted per client IP.",
+    description: "Active SSE streams accepted per client IP (per /64 for IPv6), across all replicas.",
     default: "5",
     schema: int(1),
   },
   SSE_MAX_CONNECTIONS_PER_ARENA: {
     section: "Rate limiting",
-    description: "Active SSE streams accepted per arena.",
+    description: "Active SSE streams accepted per arena, across all replicas.",
     default: "100",
     schema: int(1),
+  },
+  SSE_LEASE_TTL_SECONDS: {
+    section: "Rate limiting",
+    description:
+      "How long a crashed replica's SSE streams keep counting. Streams renew every 15 seconds, so keep this well above that.",
+    default: "45",
+    schema: int(20),
+  },
+  SSE_LIMIT_FAIL_CLOSED: {
+    section: "Rate limiting",
+    description:
+      "Refuse new SSE streams with 503 while Redis is unavailable, instead of applying the caps per replica.",
+    default: "false",
+    schema: flag,
   }
 } satisfies Record<string, EnvVarSpec>;
