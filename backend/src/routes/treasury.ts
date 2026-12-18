@@ -13,6 +13,7 @@ import { z } from "zod";
 import type { PrismaClient } from "@prisma/client";
 import { asyncHandler } from "../middleware/validate";
 import { apiError } from "../utils/apiError";
+import { decodeCursorInput, encodeKeysetCursor } from "../utils/keysetPagination";
 
 const ReconciliationQuerySchema = z
   .object({
@@ -36,24 +37,6 @@ const ReconciliationQuerySchema = z
     message: "fromDate must not be after toDate",
     path: ["fromDate"],
   });
-
-interface DecodedCursor {
-  offset: number;
-}
-
-function encodeCursor(offset: number): string {
-  return Buffer.from(JSON.stringify({ offset } satisfies DecodedCursor)).toString("base64url");
-}
-
-function decodeCursor(cursor: string): number {
-  try {
-    const payload = JSON.parse(Buffer.from(cursor, "base64url").toString("utf-8")) as DecodedCursor;
-    if (typeof payload.offset !== "number" || payload.offset < 0) return 0;
-    return payload.offset;
-  } catch {
-    return 0;
-  }
-}
 
 /** Fields returned to a maintainer — deliberately excludes nothing sensitive
  * (there is no secret/credential on this model), but is spelled out
@@ -129,7 +112,23 @@ export function createTreasuryRouter(adminAuthMiddleware: RequestHandler, prisma
         throw apiError(400, "VALIDATION_ERROR", parsed.error.issues.map((i) => i.message).join("; "));
       }
       const query = parsed.data;
-      const offset = query.cursor ? decodeCursor(query.cursor) : 0;
+      const decoded = decodeCursorInput(query.cursor);
+      let keysetFilter: Record<string, unknown> | undefined;
+      let skip: number | undefined;
+      if (decoded.mode === "keyset") {
+        const lastSeq = Number(decoded.cursor.sortValues.sourceLedgerSequence);
+        const lastId = decoded.cursor.id;
+        keysetFilter = {
+          OR: [
+            { sourceLedgerSequence: { gt: lastSeq } },
+            { sourceLedgerSequence: lastSeq, id: { gt: lastId } },
+          ],
+        };
+      } else if (decoded.mode === "legacy") {
+        skip = decoded.offset;
+      } else if (decoded.mode === "invalid") {
+        throw apiError(400, "INVALID_CURSOR", decoded.error);
+      }
 
       const where: Record<string, unknown> = {};
       if (query.arenaId !== undefined) where.arenaId = query.arenaId;
@@ -149,18 +148,22 @@ export function createTreasuryRouter(adminAuthMiddleware: RequestHandler, prisma
       }
 
       const records = await prisma.treasuryFeeRecord.findMany({
-        where,
+        where: keysetFilter ? { AND: [where, keysetFilter] } : where,
         orderBy: [{ sourceLedgerSequence: "asc" }, { id: "asc" }],
         take: query.limit + 1,
-        skip: offset,
+        ...(skip !== undefined ? { skip } : {}),
       });
 
       const hasMore = records.length > query.limit;
       const items = records.slice(0, query.limit);
+      const last = items[items.length - 1];
 
       res.json({
         items: items.map(serializeRecord),
-        cursor: hasMore ? encodeCursor(offset + query.limit) : null,
+        cursor:
+          hasMore && last
+            ? encodeKeysetCursor({ sourceLedgerSequence: Number(last.sourceLedgerSequence) }, last.id)
+            : null,
         hasMore,
       });
     }),
