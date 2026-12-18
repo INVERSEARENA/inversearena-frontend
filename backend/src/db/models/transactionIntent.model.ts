@@ -56,6 +56,8 @@ const TransactionIntentSchema = new Schema<TransactionIntentDocument>(
 TransactionIntentSchema.index({ network: 1, idempotencyKey: 1 }, { unique: true });
 TransactionIntentSchema.index({ network: 1, ownerWallet: 1, status: 1 });
 TransactionIntentSchema.index({ network: 1, expiresAt: 1 });
+// Backs the stale-intent sweep's status + expiry predicate (#1953).
+TransactionIntentSchema.index({ network: 1, status: 1, expiresAt: 1 });
 
 export const TransactionIntentModel = model<TransactionIntentDocument>(
   "TransactionIntent",

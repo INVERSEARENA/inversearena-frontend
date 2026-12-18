@@ -37,6 +37,30 @@ export class InMemoryTransactionIntentRepository implements TransactionIntentRep
     return updated;
   }
 
+  async expireOlderThan(
+    now: Date,
+    statuses: IntentStatus[],
+    limit: number,
+    errorMessage: string,
+  ): Promise<TransactionIntentRecord[]> {
+    if (statuses.length === 0 || limit <= 0) return [];
+    const statusSet = new Set(statuses);
+    const due = [...this.records.values()]
+      .filter((r) => statusSet.has(r.status) && r.expiresAt.getTime() <= now.getTime())
+      .sort((a, b) => a.expiresAt.getTime() - b.expiresAt.getTime())
+      .slice(0, limit);
+    return due.map((record) => {
+      const updated: TransactionIntentRecord = {
+        ...record,
+        status: "expired",
+        errorMessage,
+        updatedAt: now,
+      };
+      this.records.set(record.id, updated);
+      return updated;
+    });
+  }
+
   async listByStatus(statuses: IntentStatus[], limit: number): Promise<TransactionIntentRecord[]> {
     const statusSet = new Set(statuses);
     const rows = Array.from(this.records.values())

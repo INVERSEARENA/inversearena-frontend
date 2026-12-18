@@ -69,6 +69,38 @@ export class MongoTransactionIntentRepository implements TransactionIntentReposi
     return docToRecord(doc);
   }
 
+  async expireOlderThan(
+    now: Date,
+    statuses: IntentStatus[],
+    limit: number,
+    errorMessage: string,
+  ): Promise<TransactionIntentRecord[]> {
+    if (statuses.length === 0 || limit <= 0) return [];
+    const network = getConfiguredNetwork();
+    const due = { status: { $in: statuses }, expiresAt: { $lte: now }, network };
+    const candidates = await TransactionIntentModel.find(due)
+      .sort({ expiresAt: 1 })
+      .limit(limit)
+      .select({ _id: 1 })
+      .lean();
+    const ids = candidates.map((doc) => doc._id as string);
+    if (ids.length === 0) return [];
+
+    // One conditional bulk write. The predicate is repeated in the filter so a
+    // concurrent sign or status change between the read and the write wins.
+    await TransactionIntentModel.updateMany(
+      { ...due, _id: { $in: ids } },
+      { $set: { status: "expired", errorMessage, updatedAt: now } }
+    );
+    const docs = await TransactionIntentModel.find({
+      _id: { $in: ids },
+      network,
+      status: "expired",
+      updatedAt: now,
+    });
+    return docs.map(docToRecord);
+  }
+
   async listByStatus(statuses: IntentStatus[], limit: number): Promise<TransactionIntentRecord[]> {
     if (statuses.length === 0 || limit <= 0) return [];
     const docs = await TransactionIntentModel.find({ status: { $in: statuses }, network: getConfiguredNetwork() })
