@@ -6,7 +6,7 @@
  */
 
 import { renderHook, act } from "@testing-library/react";
-import { useTransactionFlow } from "@/shared-d/hooks/useTransactionFlow";
+import { useTransactionFlow } from "@/shared/lib/hooks/useTransactionFlow";
 
 // ---------------------------------------------------------------------------
 // Helpers

@@ -154,7 +154,7 @@ import { mockAdminMetrics, mockArenas } from "@/features/admin/data/mockAdminDat
 ## Import Boundaries
 
 This module follows these import rules:
-- ✅ Can import from `@/shared-d` (shared utilities)
+- ✅ Can import from `@/shared` (shared utilities)
 - ✅ Can import from `@/components/ui` (UI components)
 - ❌ Cannot import from other features
 - ❌ Cannot be imported by non-route files outside this feature
