@@ -1,6 +1,7 @@
 #![no_std]
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 
+mod bonds;
 mod events;
 mod config;
 mod governance;
@@ -9,6 +10,9 @@ mod registry;
 mod snapshot_tests;
 mod storage;
 pub mod types;
+
+#[cfg(test)]
+mod bond_tests;
 
 #[cfg(test)]
 mod index_tests;
@@ -24,6 +28,7 @@ mod registry_lifecycle_tests;
 
 use storage::{CreatorStakeRecord, FactoryStorage};
 use types::{
+    BondConfig, BondTier, CreatorBond,
     ArenaMetadata, ArenaStatus, FactoryError, PoolConfig, PoolIntegration, RegistryEntry,
     RegistryKind, RegistryState, VaultConfig,
 };
@@ -580,6 +585,55 @@ impl FactoryContract {
         FactoryStorage::load_max_active_pools(&env)
     }
 
+    /// Set the bond token, tier table and unbonding delay (#1971). An empty
+    /// `tiers` turns tiers off, so every creator gets `max_active_pools`.
+    pub fn set_bond_config(
+        env: Env,
+        token: Address,
+        tiers: Vec<BondTier>,
+        unbonding_delay: u64,
+    ) -> Result<(), FactoryError> {
+        FactoryStorage::require_current_storage_version(&env)?;
+        Self::require_admin(&env)?;
+        bonds::set_config(&env, token, tiers, unbonding_delay)
+    }
+
+    pub fn get_bond_config(env: Env) -> Option<BondConfig> {
+        bonds::load_config(&env)
+    }
+
+    pub fn get_bond(env: Env, creator: Address) -> CreatorBond {
+        bonds::load_bond(&env, &creator)
+    }
+
+    /// Active pools `creator` may have under their bond tier (#1971).
+    pub fn get_creator_pool_limit(env: Env, creator: Address) -> u32 {
+        bonds::pool_limit(&env, &creator)
+    }
+
+    pub fn deposit_bond(env: Env, creator: Address, amount: i128) -> Result<CreatorBond, FactoryError> {
+        FactoryStorage::require_current_storage_version(&env)?;
+        if FactoryStorage::is_paused(&env) {
+            return Err(FactoryError::ContractPaused);
+        }
+        creator.require_auth();
+        bonds::deposit(&env, &creator, amount)
+    }
+
+    /// Start unbonding part of a bond (#1971). Not gated by pause, so a
+    /// creator can always get their funds back.
+    pub fn request_unbond(env: Env, creator: Address, amount: i128) -> Result<CreatorBond, FactoryError> {
+        FactoryStorage::require_current_storage_version(&env)?;
+        creator.require_auth();
+        bonds::request_unbond(&env, &creator, amount)
+    }
+
+    pub fn withdraw_unbonded(env: Env, creator: Address) -> Result<i128, FactoryError> {
+        FactoryStorage::require_current_storage_version(&env)?;
+        creator.require_auth();
+        bonds::withdraw_unbonded(&env, &creator)
+    }
+
     /// Return how many Active pools `host` currently has (#1572).
     ///
     /// Read-only. Lets off-chain rematch tooling check the host's
@@ -841,8 +895,13 @@ impl FactoryContract {
         Self::require_active(env, &RegistryKind::Oracle, &config.oracle_contract)?;
         Self::check_vault_compatibility(env, config)?;
 
-        // Check active pool limit for this host
-        let max_pools = FactoryStorage::load_max_active_pools(env);
+        // Check active pool limit for this host. A challenger is a player,
+        // not a creator, so bond tiers (#1971) only apply to `create_pool`.
+        let max_pools = if challenge.is_none() {
+            bonds::pool_limit(env, host)
+        } else {
+            FactoryStorage::load_max_active_pools(env)
+        };
         let active = FactoryStorage::load_active_pool_count(env, host);
         if active >= max_pools {
             return Err(FactoryError::MaxActivePoolsReached);

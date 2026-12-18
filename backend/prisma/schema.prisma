@@ -66,6 +66,7 @@ model Arena {
 
   pools         Pool[]
   rounds        Round[]
+  roundYieldPoints RoundYieldPoint[]
   stats         ArenaStats?
   rematchSource Arena?      @relation("ArenaRematch", fields: [rematchOf], references: [id])
   rematches     Arena[]     @relation("ArenaRematch")
@@ -133,6 +134,21 @@ model Round {
   @@index([network, arenaId, roundNumber(sort: Asc), id(sort: Asc)]) // Keyset pagination index (#1520)
   @@index([network, state])
   @@map("rounds")
+}
+
+// Materialized per-round yield, written when a round resolves (#1978).
+model RoundYieldPoint {
+  arenaId          String   @map("arena_id")
+  roundNumber      Int      @map("round_number")
+  rateBps          String?  @map("rate_bps")
+  accruedAtomic    Decimal  @map("accrued_atomic") @db.Decimal(78, 0)
+  cumulativeAtomic Decimal  @map("cumulative_atomic") @db.Decimal(78, 0)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
+
+  arena Arena @relation(fields: [arenaId], references: [id], onDelete: Cascade)
+
+  @@id([arenaId, roundNumber])
+  @@map("round_yield_points")
 }
 
 // High-volume append-heavy ledger of Postgres-side transaction records,
