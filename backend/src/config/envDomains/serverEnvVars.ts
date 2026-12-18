@@ -15,6 +15,19 @@ export const serverEnvVars = {
     example: "development",
     schema: z.enum(["development", "production", "test"]),
   },
+  LOAD_TEST_BYPASS_KEY: {
+    section: "Server",
+    description:
+      "Requests sending this key in `X-Load-Test-Key` skip rate limits, for load tests only (#1784). At least 16 characters; refused in production.",
+    secret: true,
+    schema: text,
+  },
+  PLAYER_LIMITS_INCREASE_COOLDOWN_HOURS: {
+    section: "Server",
+    description: "Hours before a raised player limit takes effect.",
+    default: "24",
+    schema: decimal(0),
+  },
   PORT: { section: "Server", description: "HTTP port.", example: "3001", default: "3001", schema: int(1, 65_535) },
   LOG_LEVEL: {
     section: "Server",

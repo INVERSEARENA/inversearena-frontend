@@ -5,7 +5,7 @@ import {
   rejectPipelineInput,
   validatePipelineCommandCount,
   type RedisPipelineCommand,
-} from "./cacheService";
+} from "./redisPipeline";
 import { redis as defaultRedis } from "./redisClient";
 
 export interface SessionRegistration {

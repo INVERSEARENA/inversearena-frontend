@@ -14,6 +14,30 @@ use soroban_sdk::{
 /// Domain separator prepended to every commitment preimage (#1630).
 const COMMIT_DOMAIN: &[u8] = b"IA_COMMIT_V1";
 
+#[cfg(test)]
+mod auth_tests;
+#[cfg(test)]
+mod challenge_tests;
+#[cfg(test)]
+mod commitment_vectors;
+#[cfg(test)]
+mod conservation_tests;
+#[cfg(test)]
+mod global_pause_tests;
+#[cfg(test)]
+mod integration_tests;
+#[cfg(test)]
+mod join_arena_tests;
+#[cfg(test)]
+mod lobby_tests;
+#[cfg(test)]
+mod player_status_tests;
+#[cfg(test)]
+mod settlement_security_tests;
+#[cfg(test)]
+mod refund_batch_tests;
+#[cfg(test)]
+mod temp_storage_tests;
 mod eliminations;
 mod events;
 mod fuzz_tests;
@@ -45,6 +69,8 @@ pub trait FactoryInterface {
     /// resolve who holds the protocol powers — upgrade, platform fee, pause —
     /// so a factory-level admin rotation takes effect on every arena at once.
     fn admin(env: Env) -> Address;
+    /// Account allowed to push refunds besides the admin (#1924).
+    fn refund_keeper(env: Env) -> Option<Address>;
 }
 
 pub(crate) const PAGE_SIZE: u32 = 50;
@@ -70,7 +96,10 @@ pub const MAX_PLAYERS_ALLOWED: u32 = 100;
 /// Bumped to 9 for #1901: adds `top_up_settlement(caller, amount)` and
 /// `get_settlement_top_up`, so the shortfall reserve can fund an arena's
 /// settlement pool and `claim` pays the accepted top-ups to the winner.
-const CONTRACT_VERSION: u32 = 9;
+/// Bumped to 10 for #1924 and #1925: adds `refund_batch(caller, players)`,
+/// `configure_challenge`, and the `game_state`, `get_player_count` and
+/// `get_winner` views the backend already reads.
+const CONTRACT_VERSION: u32 = 10;
 const UPGRADE_TIMELOCK_SECONDS: u64 = 86_400; // 1 day
 /// Maximum allowed platform fee: 1000 bps (10%). Enforced by `update_platform_fee`.
 const MAX_PLATFORM_FEE_BPS: u32 = 1000;
@@ -423,6 +452,31 @@ impl ArenaContract {
         Ok(())
     }
 
+    /// Turn a new arena into a 1v1 challenge (#1925): hand it to the neutral
+    /// `host` that runs challenges, since neither player may hold the host's
+    /// powers over the other, and restrict it to `players`. An empty list
+    /// leaves the second seat open to anyone with the link.
+    ///
+    /// Only the deploying factory may call this, before anyone has joined.
+    pub fn configure_challenge(
+        env: Env,
+        host: Address,
+        players: Vec<Address>,
+    ) -> Result<(), ArenaError> {
+        ArenaStorage::require_current_storage_version(&env)?;
+        let mut config = ArenaStorage::load_config(&env)?;
+        config.factory.require_auth();
+        if config.state != GameState::Open || config.player_count != 0 {
+            return Err(ArenaError::InvalidGameState);
+        }
+        config.admin = host;
+        ArenaStorage::save_config(&env, &config);
+        if !players.is_empty() {
+            ArenaStorage::save_allowed_players(&env, &players);
+        }
+        Ok(())
+    }
+
     /// Configure the number of choices for a newly-created arena. The factory
     /// is the only caller and sets this before the arena is available to players.
     pub fn set_option_count(env: Env, option_count: u32) -> Result<(), ArenaError> {
@@ -619,6 +673,9 @@ impl ArenaContract {
         }
         if ArenaStorage::is_player_banned(env, player) {
             return Err(ArenaError::PlayerBanned);
+        }
+        if ArenaStorage::load_allowed_players(env).is_some_and(|allowed| !allowed.contains(player)) {
+            return Err(ArenaError::NotInvited);
         }
         // Reject a second join by the same player: charging the entry fee twice
         // and inflating the player count would corrupt the game. A player who
@@ -1007,6 +1064,21 @@ impl ArenaContract {
         ArenaStorage::load_config(&env)
             .map(|c| c.player_count)
             .unwrap_or(0)
+    }
+
+    /// Same value as `player_count`, under the name off-chain readers use.
+    pub fn get_player_count(env: Env) -> u32 {
+        Self::player_count(env)
+    }
+
+    /// The arena's lifecycle state.
+    pub fn game_state(env: Env) -> Result<GameState, ArenaError> {
+        Ok(ArenaStorage::peek_config(&env)?.state)
+    }
+
+    /// The winner, or `None` until the final round has resolved.
+    pub fn get_winner(env: Env) -> Option<Address> {
+        ArenaStorage::peek_winner(&env)
     }
 
     /// Return every per-player fact needed to gate arena actions in one read
@@ -1753,24 +1825,7 @@ impl ArenaContract {
         ArenaStorage::enter_reentrancy_guard(&env)?;
         player.require_auth();
 
-        let config = ArenaStorage::load_config(&env)?;
-        // Pause is the admin's stop-the-world switch and gates token movement
-        // too, so it's checked before any other guard here — including the
-        // cancellation-state check below. This masks ArenaNotCancelled and
-        // RefundAlreadyClaimed while paused, by design.
-        Self::require_not_paused(&env, &config)?;
-
-        if config.state != GameState::Cancelled {
-            return Err(ArenaError::ArenaNotCancelled);
-        }
-
-        // Refunds are paid from the arena's own balance. While the principal is
-        // still in the vault (#1631) that balance is short, so refuse with a
-        // specific error instead of failing on an opaque token transfer.
-        if ArenaStorage::load_funds_in_vault(&env) {
-            return Err(ArenaError::FundsInVault);
-        }
-
+        let config = Self::require_refundable(&env)?;
         if ArenaStorage::is_refund_claimed(&env, &player) {
             return Err(ArenaError::RefundAlreadyClaimed);
         }
@@ -1790,6 +1845,68 @@ impl ArenaContract {
         ArenaEvents::refund_claimed(&env, &player);
         ArenaStorage::exit_reentrancy_guard(&env);
         Ok(())
+    }
+
+    /// Push the refunds of a cancelled arena to `players` (#1924), so nobody
+    /// has to return and claim. Returns the players paid by this call.
+    ///
+    /// Callable by the protocol admin or the factory's `refund_keeper`. The
+    /// amounts and destinations are exactly those of `claim_refund`, so the
+    /// caller chooses only when a refund is sent, never where it goes.
+    ///
+    /// Idempotent per player: anyone already refunded (by either entry point)
+    /// or who never joined is skipped, so a batch that races a self-claim pays
+    /// once. A destination that cannot receive the token, such as an account
+    /// that removed its trustline, is also skipped and stays claimable through
+    /// `claim_refund` instead of failing everyone else in the batch.
+    ///
+    /// The network's transaction limits bound the batch size; see
+    /// `arena/refund_batch` in `docs/COST_BENCHMARKS.md`.
+    ///
+    /// # Errors
+    /// Same arena-level guards as `claim_refund`.
+    ///
+    /// # Events
+    /// Emits `refund` for every player paid.
+    pub fn refund_batch(
+        env: Env,
+        caller: Address,
+        players: Vec<Address>,
+    ) -> Result<Vec<Address>, ArenaError> {
+        ArenaStorage::require_current_storage_version(&env)?;
+        ArenaStorage::enter_reentrancy_guard(&env)?;
+        let config = ArenaStorage::load_config(&env)?;
+        match FactoryClient::new(&env, &config.factory).try_refund_keeper() {
+            Ok(Ok(Some(keeper))) if keeper == caller => keeper.require_auth(),
+            _ => {
+                Self::require_protocol_admin(&env, &config)?;
+            }
+        }
+        let config = Self::require_refundable(&env)?;
+
+        let arena_addr = env.current_contract_address();
+        let token_client = token::TokenClient::new(&env, &config.stake_token);
+        let mut paid = Vec::new(&env);
+        for player in players.iter() {
+            if ArenaStorage::is_refund_claimed(&env, &player)
+                || ArenaStorage::load_player(&env, &player).is_none()
+            {
+                continue;
+            }
+            ArenaStorage::set_refund_claimed(&env, &player);
+            let recipient = ArenaStorage::refund_recipient(&env, &player);
+            if matches!(
+                token_client.try_transfer(&arena_addr, &recipient, &config.entry_fee),
+                Ok(Ok(()))
+            ) {
+                ArenaEvents::refund_claimed(&env, &player);
+                paid.push_back(player);
+            } else {
+                ArenaStorage::clear_refund_claimed(&env, &player);
+            }
+        }
+        ArenaStorage::exit_reentrancy_guard(&env);
+        Ok(paid)
     }
 
     /// Retry the vault withdrawal that failed during a cancellation, expiry, or
@@ -2086,6 +2203,29 @@ impl ArenaContract {
         let protocol_admin = Self::resolve_protocol_admin(env, config)?;
         protocol_admin.require_auth();
         Ok(protocol_admin)
+    }
+
+    /// Load the config of an arena that can pay refunds right now.
+    fn require_refundable(env: &Env) -> Result<ArenaConfig, ArenaError> {
+        let config = ArenaStorage::load_config(env)?;
+        // Pause is the admin's stop-the-world switch and gates token movement
+        // too, so it's checked before any other guard here — including the
+        // cancellation-state check below. This masks ArenaNotCancelled and
+        // RefundAlreadyClaimed while paused, by design.
+        Self::require_not_paused(env, &config)?;
+
+        if config.state != GameState::Cancelled {
+            return Err(ArenaError::ArenaNotCancelled);
+        }
+
+        // Refunds are paid from the arena's own balance. While the principal is
+        // still in the vault (#1631) that balance is short, so refuse with a
+        // specific error instead of failing on an opaque token transfer.
+        if ArenaStorage::load_funds_in_vault(env) {
+            return Err(ArenaError::FundsInVault);
+        }
+
+        Ok(config)
     }
 
     /// Reject while the deploying factory reports the protocol-wide pause.
@@ -2691,6 +2831,7 @@ mod test {
                 platform_fee_bps: 1000,
             };
             ArenaStorage::save_config(&env, &config);
+            ArenaStorage::save_round_schedule(&env, &RoundSchedule::new(0, 0));
             ArenaStorage::add_player(&env, &player);
             ArenaStorage::save_commitment(&env, &player, 1, &commitment);
         });
@@ -2895,6 +3036,7 @@ mod test {
                 platform_fee_bps: 1000,
             };
             ArenaStorage::save_config(&env, &config);
+            ArenaStorage::save_round_schedule(&env, &RoundSchedule::new(0, 0));
             ArenaStorage::add_player(&env, &player);
             ArenaStorage::save_commitment(&env, &player, 1, &commitment);
         });

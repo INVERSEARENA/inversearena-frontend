@@ -12,13 +12,13 @@ RPC, Redis, and queue boundaries.
 
 | Target | Wrapper | Operation | Key |
 |---|---|---|---|
-| `rpc` | `createFaultyRpcServer(base, injector)` → `setRpcServerForTest` | `getAccount` / `simulateTransaction` | account id / contract function |
+| `rpc` | `createFaultyRpcServer(base, injector)` → `createChainReaders` | `getAccount` / `simulateTransaction` | account id / contract function |
 | `redis` | `createFaultyRedis(client, injector)` | command name | first string argument |
 | `queue` | `new FaultQueueDelivery(processor, injector, { attempts })` | job name | job id |
 
-`onChainReader.setRpcServerForTest` now accepts the narrow
-`OnChainRpcServer` type (`getAccount` + `simulateTransaction`); a real
-`rpc.Server` still satisfies it, so existing callers are unaffected.
+`createChainReaders(rpc)` (`src/services/chain`) takes the RPC through its
+constructor. Only `getAccount` and `simulateTransaction` are required by its
+`ChainRpc` type, so a stub needs no more than those two.
 
 ## Determinism and state transitions
 

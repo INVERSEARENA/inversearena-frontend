@@ -49,8 +49,6 @@ type MessageOverrides = {
 export const CONTRACT_ERROR_MESSAGES: MessageOverrides = {
   arena: {
     Unauthorized: "You do not have permission to perform this action.",
-    CannotCancelStartedGame: "Cannot cancel a game that has already started.",
-    NotInitialised: "This arena has not been initialized yet.",
     RoundNotActive: "This action cannot be done in the current round state.",
     RoundNotStarted: "The round has not started yet.",
     GracePeriodNotElapsed: "The grace period for this round has not elapsed yet.",

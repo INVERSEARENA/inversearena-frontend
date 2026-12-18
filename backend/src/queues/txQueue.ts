@@ -29,8 +29,6 @@ export const TX_CONFIRM_QUEUE = PAYOUT_QUEUE;
 
 const bullmqTracer = trace.getTracer("inversearena-backend.bullmq");
 
-export const TX_CONFIRM_QUEUE = "tx-confirm";
-
 export const TX_QUEUE_BACKLOG_STATES: JobType[] = [
   "waiting",
   "prioritized",

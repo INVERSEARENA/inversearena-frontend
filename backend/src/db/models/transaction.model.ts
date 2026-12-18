@@ -1,4 +1,5 @@
 import { Schema, model, type Document } from "mongoose";
+import { env } from "../../config/env";
 import type { PaymentStatus, TransactionRecord } from "../../types/payment";
 import { env } from "../../config/env";
 

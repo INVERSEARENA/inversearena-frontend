@@ -10,7 +10,8 @@
 import type { PrismaClient } from "@prisma/client";
 import { apiError } from "../utils/apiError";
 import type { ArenaParticipant } from "../types/arena";
-import { getArenaPoolConfig, readOnChainPlayers } from "./onChainReader";
+import { getChainReaders } from "./chain";
+import type { ArenaReader } from "./chain/arenaReader";
 import { getEmailRuntime } from "./email/emailRuntime";
 import type { EmailNotifier } from "./email/emailNotifier";
 import { logger } from "../utils/logger";
@@ -39,7 +40,8 @@ export class ArenaParticipantsService {
     private readonly prisma: PrismaClient,
     private readonly emailNotifier: () => Pick<EmailNotifier, "arenaStarting"> | null = () =>
       getEmailRuntime(prisma)?.notifier ?? null,
-    private readonly readPoolConfig: typeof getArenaPoolConfig = getArenaPoolConfig,
+    private readonly arenaReader: Pick<ArenaReader, "getPoolConfig" | "readPlayers"> =
+      getChainReaders().arena,
   ) {}
 
   /**
@@ -139,7 +141,7 @@ export class ArenaParticipantsService {
       throw apiError(400, "NO_CONTRACT_ADDRESS", "Arena has no contract address");
     }
 
-    const playersResult = await readOnChainPlayers(contractAddress);
+    const playersResult = await this.arenaReader.readPlayers(contractAddress);
     if (!hasReadValue(playersResult)) {
       throw apiError(
         503,
@@ -179,7 +181,7 @@ export class ArenaParticipantsService {
     try {
       const notifier = this.emailNotifier();
       if (!notifier || players.length === 0) return;
-      const { startDeadline } = await this.readPoolConfig(contractAddress);
+      const { startDeadline } = await this.arenaReader.getPoolConfig(contractAddress);
       // 0: the host has not set a deadline.
       if (startDeadline > 0) {
         await notifier.arenaStarting(arenaId, new Date(startDeadline * 1000), players);

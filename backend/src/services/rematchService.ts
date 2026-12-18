@@ -20,17 +20,8 @@ import type { PrismaClient } from "@prisma/client";
 import { env } from "../config/env";
 import type { OnChainReadResult } from "../types/onChainRead";
 import { hasReadValue } from "../types/onChainRead";
-import {
-  getArenaPoolConfig,
-  getFactoryActivePoolCount,
-  getFactoryMaxActivePools,
-  isFactoryOracleApproved,
-  isFactoryTokenSupported,
-  isFactoryVaultApproved,
-  readOnChainGameState,
-  type OnChainArenaPoolConfig,
-  type OnChainGameState,
-} from "./onChainReader";
+import { getChainReaders } from "./chain";
+import type { OnChainArenaPoolConfig, OnChainGameState } from "./chain/arenaReader";
 import { NotificationPreferencesService } from "./notificationPreferencesService";
 import { PushService } from "./pushService";
 import { getConfiguredNetwork } from "../config/network";
@@ -164,15 +155,18 @@ export interface RematchReaders {
   getFactoryMaxActivePools: (factoryContractId: string) => Promise<number>;
 }
 
-const defaultReaders: RematchReaders = {
-  getArenaPoolConfig,
-  readOnChainGameState,
-  isFactoryTokenSupported,
-  isFactoryVaultApproved,
-  isFactoryOracleApproved,
-  getFactoryActivePoolCount,
-  getFactoryMaxActivePools,
-};
+function defaultReaders(): RematchReaders {
+  const { arena, factory } = getChainReaders();
+  return {
+    getArenaPoolConfig: (id) => arena.getPoolConfig(id),
+    readOnChainGameState: (id) => arena.readGameState(id),
+    isFactoryTokenSupported: (id, token) => factory.isTokenSupported(id, token),
+    isFactoryVaultApproved: (id, vault) => factory.isVaultApproved(id, vault),
+    isFactoryOracleApproved: (id, oracle) => factory.isOracleApproved(id, oracle),
+    getFactoryActivePoolCount: (id, host) => factory.getActivePoolCount(id, host),
+    getFactoryMaxActivePools: (id) => factory.getMaxActivePools(id),
+  };
+}
 
 interface ArenaMetadataJson {
   createdBy?: unknown;
@@ -189,7 +183,7 @@ interface ArenaMetadataJson {
 export class RematchService {
   constructor(
     private readonly prisma: PrismaClient,
-    private readonly readers: RematchReaders = defaultReaders,
+    private readonly readers: RematchReaders = defaultReaders(),
   ) {}
 
   async getRematchConfig(

@@ -17,6 +17,7 @@
         "expire_arena",
         "force_cancel_arena",
         "claim_refund",
+        "refund_batch",
         "retry_withdraw",
         "resolve_round",
         "release_vault_principal",

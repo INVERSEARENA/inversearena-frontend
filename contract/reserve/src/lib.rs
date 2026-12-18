@@ -187,7 +187,7 @@ impl ReserveContract {
     // ── Governance ─────────────────────────────────────────────────────────────
 
     /// Set the cover caps (admin only). Both must be non-negative and within
-    /// [`MAX_CAP_ATOMIC`]; lowering them never affects covers already paid.
+    /// `MAX_CAP_ATOMIC`; lowering them never affects covers already paid.
     pub fn set_caps(
         env: Env,
         per_arena_cap_atomic: i128,
@@ -225,7 +225,6 @@ impl ReserveContract {
     /// exist to bound *automated* covers, not governance itself.
     pub fn withdraw(env: Env, to: Address, amount: i128) -> Result<(), ReserveError> {
         let admin = Self::require_admin(&env)?;
-        admin.require_auth();
         if amount <= 0 {
             return Err(ReserveError::InvalidAmount);
         }

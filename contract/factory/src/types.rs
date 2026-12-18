@@ -31,6 +31,8 @@ pub struct PoolConfig {
     /// Number of supported choices. `2` preserves the binary arena rules;
     /// `3` enables the third minority option.
     pub option_count: u32,
+    /// Gives every player one automatic save from elimination.
+    pub extra_life_enabled: bool,
 }
 
 /// The vault settings `create_pool` checks a pool against (#1634).
@@ -176,4 +178,6 @@ pub enum FactoryError {
     /// The entry is not approved, so it cannot be reactivated (#1688).
     IntegrationNotApproved = 26,
     MigrationPending = 27,
+    /// No neutral host is configured to run 1v1 challenges (#1925).
+    ChallengesDisabled = 28,
 }

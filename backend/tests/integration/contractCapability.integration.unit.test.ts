@@ -1,25 +1,15 @@
 /**
  * Cross-module integration test for contract capability negotiation (#1409):
- * onChainReader.getOnChainContractVersion (real simulateViewCall plumbing,
- * stubbed RPC) -> contractCapability.negotiateCapability using the real
- * default reader (not a test override), proving the two modules are wired
- * together correctly end to end.
- *
- * Shares onChainReader.snapshot.unit.test.ts's pre-existing limitation: this
- * repo's backend test runners (jest/tsx) cannot resolve onChainReader.ts's
- * transitive import of the frontend package's `@/`-aliased
- * stellarRpcGateway.ts (a repo-wide module-resolution gap, confirmed
- * identical on bare upstream main, unrelated to #1409). It documents and
- * exercises the intended cross-module contract and will pass once that
- * infra gap is fixed; contractCapability.unit.test.ts covers the module's
- * own logic in isolation today via its injected-reader test seam.
+ * ContractViewClient.getContractVersion (real simulation plumbing, stubbed
+ * RPC) -> contractCapability.negotiateCapability, proving the two modules work
+ * together end to end.
  */
 import { test, afterEach } from "node:test";
 import assert from "node:assert";
 import { nativeToScVal, Account, xdr } from "@stellar/stellar-sdk";
-import type { rpc as rpcNs } from "@stellar/stellar-sdk";
 
-import { setRpcServerForTest } from "../../src/services/onChainReader";
+import { createChainReaders } from "../../src/services/chain";
+import type { ChainRpc } from "../../src/services/chain/contractViewClient";
 import {
   negotiateCapability,
   isEntrypointSupported,
@@ -54,18 +44,22 @@ function stubServerReturningVersion(version: number) {
         result: { retval: nativeToScVal(version, { type: "u32" }) },
       };
     },
-  } as unknown as rpcNs.Server;
+  } as unknown as ChainRpc;
+}
+
+function readVersionsFrom(rpc: ChainRpc) {
+  const { client } = createChainReaders(rpc);
+  setVersionReaderForTest((contractId) => client.getContractVersion(contractId));
 }
 
 afterEach(() => {
-  setRpcServerForTest(null);
   setVersionReaderForTest(null);
   setCapabilityMapForTest(null);
   resetCapabilityCacheForTest();
 });
 
-test("negotiateCapability reads the real on-chain version() through onChainReader's simulateViewCall", async () => {
-  setRpcServerForTest(stubServerReturningVersion(2));
+test("negotiateCapability reads the real on-chain version() through the view client", async () => {
+  readVersionsFrom(stubServerReturningVersion(2));
 
   const version = await negotiateCapability("arena", CONTRACT);
 
@@ -73,7 +67,7 @@ test("negotiateCapability reads the real on-chain version() through onChainReade
 });
 
 test("isEntrypointSupported gates on the real negotiated version end to end", async () => {
-  setRpcServerForTest(stubServerReturningVersion(1));
+  readVersionsFrom(stubServerReturningVersion(1));
   setCapabilityMapForTest({ arena: { future_entrypoint: 2 }, factory: {}, payout: {}, staking: {} });
 
   const supported = await isEntrypointSupported("arena", CONTRACT, "future_entrypoint");
@@ -82,14 +76,14 @@ test("isEntrypointSupported gates on the real negotiated version end to end", as
 });
 
 test("a version-read failure through the real chain surfaces as CapabilityNegotiationError, not a silent default", async () => {
-  setRpcServerForTest({
+  readVersionsFrom({
     getAccount: async () => {
       throw new Error("ECONNREFUSED");
     },
     simulateTransaction: async () => {
       throw new Error("unreachable");
     },
-  } as unknown as rpcNs.Server);
+  } as unknown as ChainRpc);
 
   await assert.rejects(() => negotiateCapability("arena", CONTRACT));
 });

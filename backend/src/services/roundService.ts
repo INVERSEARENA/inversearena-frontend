@@ -28,13 +28,7 @@ import {
   lifecycleCommandDurationSeconds,
 } from '../utils/metrics';
 import { invalidateArenaStats, invalidateRound } from '../cache/cacheService';
-import {
-  getOnChainActivePlayerIds,
-  getOnChainWinner,
-  getOnChainRoundResult,
-  getArenaOracleContract,
-  getOracleReading,
-} from './onChainReader';
+import { getChainReaders, type ChainReaders } from './chain';
 import { NotificationPreferencesService } from './notificationPreferencesService';
 import { PushService } from './pushService';
 import { getEmailRuntime } from './email/emailRuntime';
@@ -88,8 +82,10 @@ export class NoOpOnChainReader implements OnChainReader {
 
 /** Production implementation backed by the Soroban simulation helpers. */
 export class SorobanOnChainReader implements OnChainReader {
+  constructor(private readonly chain: Pick<ChainReaders, 'arena' | 'oracle'> = getChainReaders()) {}
+
   async getRoundState(contractId: string, round: number): Promise<OnChainRoundState> {
-    const result = await getOnChainRoundResult(contractId, round);
+    const result = await this.chain.arena.getRoundResult(contractId, round);
     if (!result) return { roundId: String(round), oracleYield: 0n, isFinalized: false };
     return {
       roundId: String(round),
@@ -100,16 +96,16 @@ export class SorobanOnChainReader implements OnChainReader {
     };
   }
   async getActivePlayers(contractId: string): Promise<string[]> {
-    return getOnChainActivePlayerIds(contractId);
+    return this.chain.arena.getActivePlayerIds(contractId);
   }
   async getWinner(contractId: string): Promise<string | null> {
-    return getOnChainWinner(contractId);
+    return this.chain.arena.getWinner(contractId);
   }
   async getOracleContract(arenaContractId: string): Promise<string> {
-    return getArenaOracleContract(arenaContractId);
+    return this.chain.arena.getOracleContract(arenaContractId);
   }
   async getOracleReading(oracleContractId: string): Promise<OracleReading | null> {
-    return getOracleReading(oracleContractId);
+    return this.chain.oracle.getOracleReading(oracleContractId);
   }
 }
 

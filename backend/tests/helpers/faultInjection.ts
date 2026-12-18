@@ -25,7 +25,7 @@
 
 import type Redis from "ioredis";
 import type { xdr } from "@stellar/stellar-sdk";
-import type { OnChainRpcServer } from "../../src/services/onChainReader";
+import type { ChainRpc } from "../../src/services/chain/contractViewClient";
 import { logger } from "../../src/utils/logger";
 
 export type FaultTarget = "rpc" | "redis" | "queue";
@@ -253,20 +253,20 @@ function contractFunctionName(tx: unknown): string | null {
 }
 
 /**
- * Wrap a Soroban RPC server (real or stub) so it can be installed with
- * `onChainReader.setRpcServerForTest`. Operations are `getAccount` (key =
+ * Wrap a Soroban RPC server (real or stub) so it can be passed to
+ * `createChainReaders`. Operations are `getAccount` (key =
  * account id) and `simulateTransaction` (key = invoked contract function).
  */
 export function createFaultyRpcServer(
-  base: OnChainRpcServer,
+  base: Pick<ChainRpc, "getAccount" | "simulateTransaction">,
   injector: FaultInjector,
-): OnChainRpcServer {
+): Pick<ChainRpc, "getAccount" | "simulateTransaction"> {
   return {
-    getAccount: (address) =>
-      injector.run("rpc", "getAccount", address, () => base.getAccount(address)),
-    simulateTransaction: (tx, ...rest) =>
+    getAccount: (address, caller) =>
+      injector.run("rpc", "getAccount", address, () => base.getAccount(address, caller)),
+    simulateTransaction: (tx) =>
       injector.run("rpc", "simulateTransaction", contractFunctionName(tx), () =>
-        base.simulateTransaction(tx, ...rest),
+        base.simulateTransaction(tx),
       ),
   };
 }

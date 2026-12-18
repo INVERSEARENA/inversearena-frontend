@@ -1,13 +1,8 @@
 import { ArenaStatsService } from "../../src/services/arenaStatsService";
-import { getOnChainSnapshotOrThrow } from "../../src/services/onChainReader";
 import { getCurrentLedgerSequence } from "../../src/services/ledgerClock";
 import { cache } from "../../src/cache/cacheService";
 import { resetSorobanBreakerForTest } from "../../src/utils/circuitBreaker";
 
-jest.mock("../../src/services/onChainReader", () => ({
-  ...jest.requireActual("../../src/services/onChainReader"),
-  getOnChainSnapshotOrThrow: jest.fn(),
-}));
 jest.mock("../../src/services/ledgerClock", () => ({
   getCurrentLedgerSequence: jest.fn(),
 }));
@@ -16,7 +11,7 @@ jest.mock("../../src/cache/cacheService", () => ({
   cache: { get: jest.fn(), set: jest.fn() },
 }));
 
-const mockedSnapshot = getOnChainSnapshotOrThrow as jest.Mock;
+const mockedSnapshot = jest.fn();
 const mockedLedger = getCurrentLedgerSequence as jest.Mock;
 const mockedCacheGet = cache.get as jest.Mock;
 const mockedCacheSet = cache.set as jest.Mock;
@@ -63,7 +58,7 @@ describe("ArenaStatsService.getArenaStats degraded mode (#1408)", () => {
     const prisma = buildPrismaMock({
       arenaMetadata: { contractAddress: CONTRACT, vaultContractAddress: VAULT },
     });
-    const service = new ArenaStatsService(prisma);
+    const service = new ArenaStatsService(prisma, { getSnapshotOrThrow: mockedSnapshot });
 
     const stats = await service.getArenaStats("arena-1");
 
@@ -94,7 +89,7 @@ describe("ArenaStatsService.getArenaStats degraded mode (#1408)", () => {
       arenaMetadata: { contractAddress: CONTRACT, vaultContractAddress: VAULT },
       rounds: [{ state: "SETTLED", roundNumber: 1, metadata: {} }],
     });
-    const service = new ArenaStatsService(prisma);
+    const service = new ArenaStatsService(prisma, { getSnapshotOrThrow: mockedSnapshot });
 
     const stats = await service.getArenaStats("arena-1");
 
@@ -117,7 +112,7 @@ describe("ArenaStatsService.getArenaStats degraded mode (#1408)", () => {
       poolCount: 3,
       rounds: [{ state: "OPEN", roundNumber: 1, metadata: {} }],
     });
-    const service = new ArenaStatsService(prisma);
+    const service = new ArenaStatsService(prisma, { getSnapshotOrThrow: mockedSnapshot });
 
     const stats = await service.getArenaStats("arena-1");
 
@@ -133,7 +128,7 @@ describe("ArenaStatsService.getArenaStats degraded mode (#1408)", () => {
       arenaMetadata: { minStake: 50 },
       poolCount: 2,
     });
-    const service = new ArenaStatsService(prisma);
+    const service = new ArenaStatsService(prisma, { getSnapshotOrThrow: mockedSnapshot });
 
     const stats = await service.getArenaStats("arena-1");
 

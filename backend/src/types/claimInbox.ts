@@ -236,12 +236,9 @@ export interface ClaimInboxPage {
 /**
  * Lifecycle state of an arena contract, as the inbox needs it.
  *
- * Declared here rather than imported from `onChainReader`, which reaches
- * across into the frontend package for its RPC gateway. The backend
- * `tsconfig` cannot compile that file at all — it lives outside `rootDir` and
- * uses path aliases the backend does not define — so importing it would make
- * the inbox unbuildable and untestable. This union is the only part the inbox
- * actually depends on, and restating it keeps the dependency on a type.
+ * Declared here rather than imported from `services/chain`: this union is the
+ * only part the inbox depends on, and restating it keeps these types free of
+ * service imports.
  */
 export type ClaimInboxArenaState = "Open" | "InProgress" | "Finished" | "Cancelled";
 

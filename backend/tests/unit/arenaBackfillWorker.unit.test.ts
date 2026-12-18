@@ -15,7 +15,7 @@ import {
   ArenaBackfillWorker,
   ARENA_DISCOVERY_CURSOR_ID,
 } from "../../src/workers/arenaBackfillWorker";
-import { FactoryReadError, type FactoryArenaMetadata } from "../../src/services/onChainReader";
+import { FactoryReadError, type FactoryArenaMetadata } from "../../src/services/chain/factoryReader";
 
 const FACTORY_ID = "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526";
 const HOST = "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H";

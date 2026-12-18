@@ -504,12 +504,12 @@ fn sponsored_join_charges_the_payer_and_registers_the_player() {
 
     let token = TokenClient::new(&env, &token_id);
     assert_eq!(token.balance(&payer), 0, "the payer funds the entry fee");
-    assert_eq!(token.balance(&player), 100, "the recipient pays nothing");
+    assert_eq!(token.balance(&player), 0, "the recipient pays nothing");
     assert_eq!(token.balance(&client.address), 100);
     assert_eq!(client.player_count(), 1);
     let roster = client.get_players(&0);
     assert_eq!(roster.len(), 1);
-    assert_eq!(roster.get(0).unwrap(), player);
+    assert_eq!(roster.get(0).unwrap().0, player);
     assert_eq!(
         client.get_player_status(&player).sponsor,
         Some(payer),

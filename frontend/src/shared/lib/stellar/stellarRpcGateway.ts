@@ -149,7 +149,7 @@ export class StellarRpcGateway {
    * SDK's own request/response shapes, same as `simulateTransaction`/
    * `sendTransaction`/`getTransaction` above, rather than reshaping the
    * response here — callers own their own decoding (see
-   * `onChainReader.toArenaProjectionEvent`).
+   * `arenaEventDecoder.toArenaProjectionEvent`).
    */
   async getEvents(request: rpc.Api.GetEventsRequest): Promise<rpc.Api.GetEventsResponse> {
     return this.pool.getEvents(request);

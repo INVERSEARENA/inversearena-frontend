@@ -1,4 +1,5 @@
 import { Queue } from 'bullmq';
+import { env } from '../config/env';
 import type { PushJobData } from '../types/push';
 import { env } from '../config/env';
 

@@ -2,16 +2,13 @@
  * On-chain arena verification for the claim inbox (#1489).
  *
  * Split out of `claimInboxService` so the service has no dependency on
- * `onChainReader`, which reaches across into the frontend package for its RPC
- * gateway. The backend `tsconfig` cannot compile that file — it sits outside
- * `rootDir` and uses path aliases the backend does not define — so a service
- * that imported it would be neither buildable nor testable. The service takes
- * its verifier by injection; this module is the production implementation.
+ * the chain readers: it takes its verifier by injection, and this module is the
+ * production implementation.
  *
  * @module
  */
 
-import { readOnChainGameState } from "./onChainReader";
+import { getChainReaders } from "./chain";
 import { hasReadValue } from "../types/onChainRead";
 import type { ClaimInboxArenaState } from "../types/claimInbox";
 import type { ClaimInboxVerifier } from "./claimInboxService";
@@ -38,7 +35,7 @@ export const verifyArenasOnChain: ClaimInboxVerifier = async (arenaIds) => {
   const entries = await Promise.all(
     arenaIds.map(async (arenaId) => {
       try {
-        const result = await readOnChainGameState(arenaId);
+        const result = await getChainReaders().arena.readGameState(arenaId);
         if (!hasReadValue(result)) return null;
         return [arenaId, result.value as ClaimInboxArenaState] as const;
       } catch {

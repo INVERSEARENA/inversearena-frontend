@@ -4,17 +4,17 @@ Source: `contract/payout/src`
 
 ## `contract/payout/src/lib.rs`
 
-### pub trait `ArenaSettlementInterface` — line 33
+### pub trait `ArenaSettlementInterface` — line 35
 
 The one arena read the payout contract depends on (#1632). Local stub
 rather than a dependency on the `arena` crate, whose `#[contractimpl]`
 would otherwise be linked into this contract's wasm.
 
-### pub trait `FactoryRegistryInterface` — line 39
+### pub trait `FactoryRegistryInterface` — line 41
 
 The one factory read the payout contract depends on (#1632).
 
-### pub fn `initialize` — line 72
+### pub fn `initialize` — line 74
 
 One-time setup: the admin authorised to distribute, the payout token,
 the factory whose registry identifies genuine arenas, and the initial
@@ -24,18 +24,18 @@ per-day outflow cap.
 - `PayoutError::AlreadyInitialised` on a second call.
 - `PayoutError::InvalidCap` if `daily_cap` is not positive.
 
-### pub fn `version` — line 94
+### pub fn `version` — line 97
 
 Return the payout contract ABI/storage version.
 
-### pub fn `upgrade` — line 102
+### pub fn `upgrade` — line 114
 
 Upgrade this payout contract to `new_wasm_hash`.
 
 Only the configured admin may perform upgrades so payout history remains
 attached to the same contract instance.
 
-### pub fn `payout_id` — line 114
+### pub fn `payout_id` — line 127
 
 The payout id for paying `recipient` out of `arena` (#1632):
 `sha256(xdr(arena) ‖ xdr(recipient))`.
@@ -43,7 +43,7 @@ The payout id for paying `recipient` out of `arena` (#1632):
 Derived rather than caller-chosen, so one arena prize maps to exactly
 one id and can be paid at most once.
 
-### pub fn `distribute_winnings` — line 138
+### pub fn `distribute_winnings` — line 151
 
 Pay `winner` `amount` of the payout token for winning `arena`.
 
@@ -63,7 +63,13 @@ Pay `winner` `amount` of the payout token for winning `arena`.
 Emits `payout` with topics `(payout, winner)` and data
 `(arena, payout_id, amount)`.
 
-### pub fn `distribute_batch` — line 176
+### pub fn `distribute_referral_reward` — line 183
+
+Settle a qualified referral reward through the same funded payout
+contract, daily outflow cap and idempotent payout ledger as arena prizes.
+`reward_id` must be a stable hash of the referral reward's business id.
+
+### pub fn `distribute_batch` — line 223
 
 Pay several `(arena, recipient, amount)` entries in one transaction.
 
@@ -76,15 +82,15 @@ unless every entry passes.
 Those of `distribute_winnings`, plus `EmptyBatch`, `BatchTooLarge`, and
 `DuplicateRecipient` when two entries share an `(arena, recipient)`.
 
-### pub fn `is_paid` — line 229
+### pub fn `is_paid` — line 277
 
 Whether `payout_id` (see `payout_id`) has been paid.
 
-### pub fn `paid_amount` — line 234
+### pub fn `paid_amount` — line 282
 
 The amount paid for `payout_id`, or `None` if it is unpaid.
 
-### pub fn `propose_daily_cap` — line 251
+### pub fn `propose_daily_cap` — line 299
 
 Propose a new per-day outflow cap.
 
@@ -98,7 +104,7 @@ proposal replaces any pending one.
 Emits `cap_set` with `cap` when applied immediately, or `cap_prop`
 with `(cap, eta)` when staged.
 
-### pub fn `apply_daily_cap` — line 274
+### pub fn `apply_daily_cap` — line 323
 
 Apply a staged cap increase once its timelock has elapsed.
 
@@ -106,16 +112,29 @@ Apply a staged cap increase once its timelock has elapsed.
 - `PayoutError::NoPendingCap` if nothing is staged.
 - `PayoutError::CapTimelockPending` before the staged `eta`.
 
-### pub fn `cancel_daily_cap` — line 288
+### pub fn `cancel_daily_cap` — line 338
 
 Discard a staged cap increase.
 
-### pub fn `outflow_today` — line 305
+### pub fn `outflow_today` — line 355
 
 Total paid out so far on the current UTC day.
 
+## `contract/payout/src/payout_math.rs`
+
+### pub fn `calculate_payout_distribution` — line 16
+
+Calculate the safe payout distribution.
+
+Invariants:
+- `principal = entry_fee * player_count`.
+- `entitlement = principal + cumulative_yield`.
+- If `withdrawn < entitlement`, payout is bounded by `withdrawn`.
+- The total payout distributed is `min(entitlement, withdrawn)`.
+- Returns `(payout_total, yield_component)`.
+
 ## `contract/payout/src/storage.rs`
 
-### pub fn `paid_amount` — line 221
+### pub fn `paid_amount` — line 262
 
 Amount already paid for `payout_id`, if any.

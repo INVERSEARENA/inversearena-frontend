@@ -4,7 +4,16 @@ Source: `contract/arena/src`
 
 ## `contract/arena/src/eliminations.rs`
 
-### pub fn `is_eliminated` — line 41
+### pub fn `tally_slice` — line 29
+
+Pure choice tallying over any slice of choices.
+
+### pub fn `surviving_choice` — line 63
+
+Returns the unique surviving choice if a strict minority exists, or `None` on a tie
+or when no valid choices were selected.
+
+### pub fn `is_eliminated` — line 108
 
 The least-selected *used* choice or choices survive. An unused option is
 ignored when comparing the tally so an empty option cannot eliminate every
@@ -49,36 +58,51 @@ inferring it from a sentinel, since Soroban events cannot carry
 Three-choice proof event. `rslvd2` remains emitted unchanged for old
 indexers; consumers that understand this event can verify all tallies.
 
-### pub fn `vault_oracle_failed` — line 247
+### pub fn `extra_life_used` — line 198
+
+A player's one-time extra life prevented elimination in this round.
+
+### pub fn `settlement_topped_up` — line 228
+
+Emitted when the settlement pool accepts a top-up (#1901). `caller`
+is the shortfall reserve (or an operator) and `cumulative` is the
+arena's total accepted top-ups after this one, so the event stream
+alone is enough to audit how much of a prize came from the reserve.
+
+### pub fn `vault_oracle_failed` — line 266
 
 Emitted when the yield oracle cross-contract call fails. The arena falls
 back to a 0-bps yield, but surfaces the failure so operators can detect a
 misconfigured, unreachable, or malfunctioning oracle.
 
-### pub fn `oracle_freshness_policy_updated` — line 253
+### pub fn `oracle_freshness_policy_updated` — line 272
 
 Emitted by `set_oracle_freshness_policy` (#1512).
 
-### pub fn `oracle_freshness_observed` — line 268
+### pub fn `oracle_freshness_observed` — line 287
 
 Emitted on every `resolve_round` attempt that reaches the oracle
 freshness check (#1512), success or rejection — `classification_code`
 is `OracleFreshness::as_code()`'s value.
 
-### pub fn `oracle_stale_rejected` — line 277
+### pub fn `oracle_stale_rejected` — line 296
 
 Emitted when `resolve_round` refuses to proceed because the oracle's
 observation is `Stale` (#1512).
 
 ## `contract/arena/src/lib.rs`
 
-### fn `admin` — line 46
+### fn `admin` — line 71
 
 The factory's current protocol admin (#1629). The arena reads this to
 resolve who holds the protocol powers — upgrade, platform fee, pause —
 so a factory-level admin rotation takes effect on every arena at once.
 
-### pub fn `initialize` — line 159
+### fn `refund_keeper` — line 73
+
+Account allowed to push refunds besides the admin (#1924).
+
+### pub fn `initialize` — line 205
 
 Initialise the arena with its immutable configuration.
 
@@ -100,11 +124,19 @@ state to `Open`, allowing players to join.
 #### Events
 Emits `initialized` with the admin address.
 
-### pub fn `version` — line 223
+### pub fn `version` — line 273
 
 Return the arena contract ABI/storage version.
 
-### pub fn `host` — line 235
+### pub fn `storage_version` — line 278
+
+Current storage layout version.
+
+### pub fn `migrate` — line 283
+
+Admin-only, idempotent, resumable storage migration.
+
+### pub fn `host` — line 305
 
 Return the host of this arena — the address that runs the game and
 moderates the lobby (#1629).
@@ -115,7 +147,7 @@ name so the on-chain layout of every deployed arena stays readable.
 #### Errors
 - `ArenaError::NotInitialized` if `initialize` has not been called.
 
-### pub fn `protocol_admin` — line 248
+### pub fn `protocol_admin` — line 318
 
 Return the protocol admin of this arena (#1629) — the deploying
 factory's current admin, which holds the arena's protocol powers:
@@ -126,7 +158,7 @@ upgrade, platform fee, pause and force-cancel.
 - `ArenaError::NoProtocolAdmin` if the deploying factory cannot name a
   protocol admin.
 
-### pub fn `pause_expired` — line 258
+### pub fn `pause_expired` — line 328
 
 Whether this arena's own pause has outlived
 `MAX_PAUSE_DURATION_SECONDS` and therefore no longer blocks anything
@@ -134,7 +166,7 @@ Whether this arena's own pause has outlived
 
 `false` for an arena that is not paused.
 
-### pub fn `propose_upgrade` — line 285
+### pub fn `propose_upgrade` — line 355
 
 Propose an upgrade to `new_wasm_hash`.
 
@@ -157,7 +189,7 @@ overwritten.
 #### Events
 Emits `upgrade_proposed`.
 
-### pub fn `execute_upgrade` — line 310
+### pub fn `execute_upgrade` — line 381
 
 Execute a previously proposed upgrade after the timelock has elapsed.
 
@@ -170,7 +202,7 @@ window to review the proposed WASM hash before it takes effect.
 - `ArenaError::NoProtocolAdmin` if the deploying factory cannot name a
   protocol admin.
 
-### pub fn `configure_player_limits` — line 341
+### pub fn `configure_player_limits` — line 413
 
 Configure arena player bounds.
 
@@ -188,7 +220,7 @@ present.
 - `ArenaError::InvalidPlayerLimits` if `min > max`, `min < 2`, or
   `max > MAX_PLAYERS_ALLOWED`.
 
-### pub fn `set_start_deadline` — line 371
+### pub fn `set_start_deadline` — line 444
 
 Set the lobby start deadline (#1579).
 
@@ -202,21 +234,44 @@ call `cancel_unstarted`.
 - `ArenaError::NotInitialized` if `initialize` has not been called.
 - `ArenaError::InvalidGameState` if the lobby is no longer open.
 
-### pub fn `set_option_count` — line 383
+### pub fn `configure_challenge` — line 461
+
+Turn a new arena into a 1v1 challenge (#1925): hand it to the neutral
+`host` that runs challenges, since neither player may hold the host's
+powers over the other, and restrict it to `players`. An empty list
+leaves the second seat open to anyone with the link.
+
+Only the deploying factory may call this, before anyone has joined.
+
+### pub fn `set_option_count` — line 482
 
 Configure the number of choices for a newly-created arena. The factory
 is the only caller and sets this before the arena is available to players.
 
-### pub fn `get_option_count` — line 399
+### pub fn `get_option_count` — line 497
 
 Return the configured choice count (`2` for legacy instances).
 
-### pub fn `get_start_deadline` — line 405
+### pub fn `set_extra_life_enabled` — line 504
+
+Host opt-in for the arena's one-time automatic extra life rule.
+This can only be configured in the empty lobby; disabling it never
+restores a life already consumed by a player.
+
+### pub fn `get_extra_life_enabled` — line 516
+
+Whether the arena host enabled the one-time extra life rule.
+
+### pub fn `has_used_extra_life` — line 521
+
+Whether a player has consumed their arena extra life.
+
+### pub fn `get_start_deadline` — line 527
 
 Return the lobby start deadline (#1579), or `0` if none is configured.
 The lobby UI uses this for its countdown and refund-availability state.
 
-### pub fn `ban_player` — line 426
+### pub fn `ban_player` — line 548
 
 Ban a player from joining this arena.
 
@@ -236,15 +291,15 @@ roster, which the game's commit-reveal model must not permit.
 - `ArenaError::VaultWithdrawFailed` if a joined player's refund cannot
   be released; the whole call reverts.
 
-### pub fn `unban_player` — line 450
+### pub fn `unban_player` — line 573
 
 Remove a player's join ban.
 
-### pub fn `is_player_banned` — line 459
+### pub fn `is_player_banned` — line 583
 
 Return whether a player is currently banned from joining.
 
-### pub fn `join_arena` — line 481
+### pub fn `join_arena` — line 605
 
 Join the arena by staking the configured entry fee.
 
@@ -265,7 +320,7 @@ arena is in the `Open` state.
 #### Events
 Emits `player_joined` with the player address and updated total player count.
 
-### pub fn `join_arena_for` — line 506
+### pub fn `join_arena_for` — line 631
 
 Join the arena with the entry fee funded by a different account
 ("Gift a seat", #1715).
@@ -289,7 +344,7 @@ second account is allowed.
 Emits `player_joined_sponsored` with both the payer and player addresses
 and the updated total player count.
 
-### pub fn `leave_arena` — line 636
+### pub fn `leave_arena` — line 765
 
 Leave an arena lobby before the first round and reclaim the entry fee
 (#1580).
@@ -314,7 +369,7 @@ therefore exactly `entry_fee`, matching the amount the player staked.
 #### Events
 Emits `player_left` and `player_refunded`.
 
-### pub fn `submit_commitment` — line 677
+### pub fn `submit_commitment` — line 807
 
 Submit a blinded commitment to a coin-flip choice.
 
@@ -330,7 +385,7 @@ This prevents other players from front-running the revealed choice.
 - `ArenaError::NotInitialized` if `initialize` has not been called.
 - `ArenaError::ContractPaused` if the contract is paused.
 
-### pub fn `reveal_choice` — line 722
+### pub fn `reveal_choice` — line 854
 
 Reveal the choice committed with `submit_commitment`.
 
@@ -353,7 +408,7 @@ only be called after the `commit_deadline` timestamp has passed.
 - `ArenaError::NotAPlayer` if the caller never joined the arena.
 - `ArenaError::PlayerEliminated` if the caller is no longer an active player.
 
-### pub fn `cancel_arena` — line 768
+### pub fn `cancel_arena` — line 902
 
 Cancel the arena and refund all entry fees to players.
 
@@ -366,7 +421,7 @@ and transfers each player's `entry_fee` back to their address.
 - `ArenaError::ContractPaused` if the contract is paused.
 - `ArenaError::InvalidGameState` if the arena is not in the `Open` state.
 
-### pub fn `cancel_unstarted` — line 806
+### pub fn `cancel_unstarted` — line 941
 
 Cancel an arena that never started once its start deadline has passed
 (#1579).
@@ -389,7 +444,7 @@ entry fees would stay locked forever in an arena that never reaches
 #### Events
 Emits `arena_cancelled`.
 
-### pub fn `expire_arena` — line 861
+### pub fn `expire_arena` — line 997
 
 Expire a stuck arena, making every joined player refundable.
 
@@ -422,7 +477,7 @@ by the deadline itself. The deadline is also when reveals open and
 account cancel the game before reveals or resolution, forcing refunds
 and letting a losing player escape elimination.
 
-### pub fn `get_players` — line 905
+### pub fn `get_players` — line 1047
 
 Return a paginated list of all players and their current state.
 
@@ -432,13 +487,25 @@ empty list when `page` is out of range.
 #### Parameters
 - `page`: Zero-based page index.
 
-### pub fn `player_count` — line 921
+### pub fn `player_count` — line 1063
 
 Return the total number of players who have ever joined this arena.
 
 Returns `0` if the contract has not been initialised.
 
-### pub fn `get_player_status` — line 939
+### pub fn `get_player_count` — line 1070
+
+Same value as `player_count`, under the name off-chain readers use.
+
+### pub fn `game_state` — line 1075
+
+The arena's lifecycle state.
+
+### pub fn `get_winner` — line 1080
+
+The winner, or `None` until the final round has resolved.
+
+### pub fn `get_player_status` — line 1096
 
 Return every per-player fact needed to gate arena actions in one read
 (#1582): roster membership, liveness, commit/reveal status for the
@@ -453,7 +520,7 @@ added in #1715 is read only for joined players).
 #### Errors
 - `ArenaError::NotInitialized` if `initialize` has not been called.
 
-### pub fn `get_settlement` — line 999
+### pub fn `get_settlement` — line 1156
 
 Return what this arena owes and to whom (#1632).
 
@@ -464,7 +531,34 @@ read writes nothing.
 #### Errors
 - `ArenaError::NotInitialized` if `initialize` has not been called.
 
-### pub fn `get_pool_config` — line 1026
+### pub fn `get_settlement_top_up` — line 1180
+
+Cumulative accepted settlement top-ups (#1901).
+
+Read-only. The shortfall reserve and operators read this before
+proposing a `cover` amount, so a cover can top up exactly the gap
+between the recorded prize and the funds the settlement pool holds.
+
+### pub fn `top_up_settlement` — line 1201
+
+Accept a top-up into this arena's settlement pool (#1901).
+
+Callable by anyone who has authorized the transfer of `amount` of the
+stake token — in practice the shortfall-reserve contract executing a
+governed `cover`, whose caps and events bound the call on its side.
+The tokens are pulled into the arena and recorded in a cumulative
+accumulator that `claim` adds to the vault-delivered principal, so the
+winner is paid even when the vault returned less than the liabilities.
+
+Refused once the arena is `Settled` or `Cancelled` or the prize is
+claimed: at that point no settlement pool exists to credit, and
+accepting the transfer would strand the funds.
+
+#### Events
+Emits `topup` with the caller, the accepted amount and the new
+cumulative total.
+
+### pub fn `get_pool_config` — line 1247
 
 Return this arena's full pool configuration (#1572).
 
@@ -478,7 +572,7 @@ duration is recorded at `start_round`, not `initialize`.
 #### Errors
 - `ArenaError::NotInitialized` if `initialize` has not been called.
 
-### pub fn `start_round` — line 1065
+### pub fn `start_round` — line 1286
 
 Start a new commit-reveal round.
 
@@ -503,12 +597,12 @@ the round start timestamp. Players must submit commitments before
 #### Events
 Emits `game_started` with the round number and duration.
 
-### pub fn `start_next_round` — line 1120
+### pub fn `start_next_round` — line 1344
 
 Start a subsequent round with the stored duration after the host has
 missed the inter-round grace period.
 
-### pub fn `resolve_round` — line 1179
+### pub fn `resolve_round` — line 1404
 
 Resolve the current round by tallying revealed choices and eliminating the majority.
 
@@ -538,7 +632,7 @@ Emits `game_finished` with the winner address and round number if exactly one su
 Emits `oracle_freshness_observed` with this round's oracle freshness classification and age (#1512).
 Emits `oracle_stale_rejected` instead of the above when the resolution is rejected for staleness.
 
-### pub fn `claim` — line 1362
+### pub fn `claim` — line 1587
 
 Claim the prize pool as the last surviving player.
 
@@ -563,7 +657,7 @@ amount actually withdrawn from the vault.
 #### Events
 Emits `prize_claimed` with the winner address, total payout, and yield portion.
 
-### pub fn `propose_admin` — line 1430
+### pub fn `propose_admin` — line 1662
 
 Propose a new admin address to take over contract administration.
 
@@ -578,7 +672,7 @@ pending admin; control does not change until the new admin calls
 - `ArenaError::NotInitialized` if `initialize` has not been called.
 - `ArenaError::ContractPaused` if the contract is paused.
 
-### pub fn `accept_admin` — line 1450
+### pub fn `accept_admin` — line 1683
 
 Accept a pending admin transfer initiated by `propose_admin`.
 
@@ -593,7 +687,7 @@ the pending admin record is deleted and the caller becomes the new admin.
 #### Events
 Emits `admin_changed` with the old and new admin addresses.
 
-### pub fn `change_admin` — line 1474
+### pub fn `change_admin` — line 1708
 
 Backward-compatible alias for `propose_admin`.
 
@@ -607,7 +701,7 @@ for new integrations.
 #### Errors
 See `propose_admin`.
 
-### pub fn `pause` — line 1507
+### pub fn `pause` — line 1742
 
 Pause the contract, blocking all state-mutating gameplay entry points.
 
@@ -639,7 +733,7 @@ lift a protocol-wide pause, which surfaces as `ArenaError::GloballyPaused`.
 #### Events
 Emits `paused` with the protocol admin address and reason symbol.
 
-### pub fn `unpause` — line 1529
+### pub fn `unpause` — line 1765
 
 Resume normal operation after a `pause`.
 
@@ -654,7 +748,7 @@ again. Only the protocol admin can unpause (#1629).
 #### Events
 Emits `unpaused` with the protocol admin address.
 
-### pub fn `force_cancel_arena` — line 1545
+### pub fn `force_cancel_arena` — line 1782
 
 Force-cancel the arena (protocol admin only, #1629).
 Can be called at any state except Finished or Settled.
@@ -663,11 +757,35 @@ Allowed while this arena is locally paused, but not while the
 protocol-wide pause is set (#1583): cancelling drains the yield vault,
 which an incident response may need to keep untouched.
 
-### pub fn `claim_refund` — line 1585
+### pub fn `claim_refund` — line 1823
 
 Claim a refund when the arena has been cancelled.
 
-### pub fn `retry_withdraw` — line 1639
+### pub fn `refund_batch` — line 1871
+
+Push the refunds of a cancelled arena to `players` (#1924), so nobody
+has to return and claim. Returns the players paid by this call.
+
+Callable by the protocol admin or the factory's `refund_keeper`. The
+amounts and destinations are exactly those of `claim_refund`, so the
+caller chooses only when a refund is sent, never where it goes.
+
+Idempotent per player: anyone already refunded (by either entry point)
+or who never joined is skipped, so a batch that races a self-claim pays
+once. A destination that cannot receive the token, such as an account
+that removed its trustline, is also skipped and stays claimable through
+`claim_refund` instead of failing everyone else in the batch.
+
+The network's transaction limits bound the batch size; see
+`arena/refund_batch` in `docs/COST_BENCHMARKS.md`.
+
+#### Errors
+Same arena-level guards as `claim_refund`.
+
+#### Events
+Emits `refund` for every player paid.
+
+### pub fn `retry_withdraw` — line 1923
 
 Retry the vault withdrawal that failed during a cancellation, expiry, or
 settlement (#1631). Permissionless, because recovering the principal
@@ -681,17 +799,17 @@ the vault. Refunds stay blocked (`FundsInVault`) until a retry succeeds.
 - `ArenaError::InvalidGameState` if the arena is not `Cancelled`.
 - `ArenaError::VaultWithdrawFailed` if the vault still refuses to release.
 
-### pub fn `funds_in_vault` — line 1661
+### pub fn `funds_in_vault` — line 1946
 
 Whether the principal is still held by the yield vault because a
 settlement-time withdrawal failed (#1631). `true` blocks refunds until
 `retry_withdraw` succeeds.
 
-### pub fn `get_leaderboard` — line 1666
+### pub fn `get_leaderboard` — line 1951
 
 Get the sorted top-N leaderboard of players.
 
-### pub fn `configure_leaderboard_limit` — line 1675
+### pub fn `configure_leaderboard_limit` — line 1960
 
 Configure the leaderboard size limit (admin only).
 
@@ -699,7 +817,7 @@ Configure the leaderboard size limit (admin only).
 - `ArenaError::InvalidLeaderboardLimit` if `limit` is 0 or exceeds
   `types::MAX_LEADERBOARD_LIMIT`. Nothing is persisted in that case.
 
-### pub fn `update_platform_fee` — line 1706
+### pub fn `update_platform_fee` — line 1992
 
 Update this arena instance's stored platform fee (0-1000 bps, max 10%).
 
@@ -724,11 +842,11 @@ exposed for a future payout integration.
 - `ArenaError::NoProtocolAdmin` if the deploying factory cannot name a
   protocol admin.
 
-### pub fn `get_platform_fee_bps` — line 1720
+### pub fn `get_platform_fee_bps` — line 2007
 
 Return the current global platform fee in basis points.
 
-### pub fn `set_oracle_freshness_policy` — line 1743
+### pub fn `set_oracle_freshness_policy` — line 2030
 
 Configure this arena instance's oracle freshness policy (#1512).
 
@@ -750,11 +868,11 @@ going forward — each arena has independent storage.
 - `ArenaError::NoProtocolAdmin` if the deploying factory cannot name a
   protocol admin.
 
-### pub fn `get_oracle_freshness_policy` — line 1769
+### pub fn `get_oracle_freshness_policy` — line 2057
 
 Return this arena instance's current oracle freshness policy (#1512).
 
-### pub fn `get_oracle_contract` — line 1778
+### pub fn `get_oracle_contract` — line 2066
 
 Return the oracle contract this arena instance reads its yield rate
 from (#1512). Previously only stored inside `ArenaConfig` with no
@@ -762,7 +880,7 @@ dedicated getter — an off-chain reader (the backend's own
 independent freshness check, or any other tooling) had no way to
 discover which oracle instance a given arena actually uses.
 
-### pub fn `get_total_yield` — line 1788
+### pub fn `get_total_yield` — line 2076
 
 Return the cumulative yield earned across all resolved rounds.
 
@@ -770,7 +888,7 @@ Summed from vault balance deltas recorded during each `resolve_round`
 call. Returns `0` if the contract has not been initialised or no rounds
 have been resolved.
 
-### pub fn `get_yield_snapshot` — line 1804
+### pub fn `get_yield_snapshot` — line 2092
 
 Return the yield snapshot recorded when `round` was resolved.
 
@@ -779,7 +897,7 @@ Returns `None` if `round` has not been resolved or does not exist.
 #### Parameters
 - `round`: 1-based round number (the first round resolved is round 1).
 
-### pub fn `get_round_result` — line 1816
+### pub fn `get_round_result` — line 2104
 
 Return the resolution result recorded when `round` was resolved.
 
@@ -789,6 +907,10 @@ exist.
 
 #### Parameters
 - `round`: 1-based round number.
+
+### pub fn `get_round_schedule` — line 2109
+
+Read the consolidated schedule for the current round (#1836).
 
 ## `contract/arena/src/oracle.rs`
 
@@ -891,9 +1013,58 @@ when linking). The SDK generates `RwaAdapterClient` and the corresponding
 
 Partial withdrawal of `amount`, returning what was actually paid (#1580).
 
+## `contract/arena/src/schedule.rs`
+
+### pub fn `new` — line 40
+
+Create a new schedule for a round starting at `started_at` with `duration_seconds` commit duration.
+In the default single-duration configuration, `reveal_deadline` matches `commit_deadline`.
+
+### pub fn `with_reveal` — line 51
+
+Create a schedule with explicit commit and reveal durations (#1552).
+
+### pub fn `can_commit` — line 65
+
+Returns `true` if commitments are currently accepted.
+
+Commitments are strictly valid from `started_at` up until (strictly before) `commit_deadline`.
+
+### pub fn `can_reveal` — line 72
+
+Returns `true` if reveals are currently accepted.
+
+Reveals open at `commit_deadline` and remain open until `reveal_deadline` (or expiry if unconfigured).
+
+### pub fn `can_resolve` — line 86
+
+Returns `true` if the round can be resolved.
+
+Resolution is permitted once the commit phase (and reveal window, if configured) has elapsed.
+
+### pub fn `can_keeper_resolve` — line 95
+
+Returns `true` if the keeper (non-admin) grace period has elapsed, permitting permissionless resolution.
+
+### pub fn `expiry_at` — line 105
+
+Returns the timestamp after which the arena can be expired.
+
+### pub fn `is_expired` — line 110
+
+Returns `true` if the arena has expired past the expiry grace deadline.
+
+### pub fn `phase` — line 115
+
+Derives the current round phase for a given ledger timestamp.
+
 ## `contract/arena/src/settlement_security_tests.rs`
 
-### pub fn `balance_of` — line 32
+### pub fn `set_token` — line 43
+
+Make `withdraw_all` pay out this vault's balance of `token`.
+
+### pub fn `balance_of` — line 50
 
 Reports a live deposit so the arena attempts a withdrawal at settlement.
 
@@ -922,20 +1093,24 @@ round resolves and an intermission afterwards; `Active` accepts commitments
 strictly before `commit_deadline` and reveals from then on, matching the
 guards in `submit_commitment` and `reveal_choice`.
 
+### pub fn `phase_with_schedule` — line 83
+
+Derive the player-facing phase with a `RoundSchedule` reference (#1836).
+
 ## `contract/arena/src/storage.rs`
 
-### pub fn `load_all_players` — line 661
+### pub fn `load_all_players` — line 908
 
 Return the list of all player addresses that have joined this arena.
 
-### pub fn `load_player_page` — line 678
+### pub fn `load_player_page` — line 925
 
 Return up to `count` player addresses starting at index `start`.
 
 Versioned arenas read one page entry. Legacy arenas use a read-only
 fallback until the next state-changing entry point migrates the roster.
 
-### pub fn `remove_player` — line 786
+### pub fn `remove_player` — line 1033
 
 Remove a player who joined but has not yet played, keeping the paged
 roster, the survivor index, and both counters consistent (#1580, #1581).
@@ -945,15 +1120,15 @@ distinguish "removed" from "never joined". Pages are rewritten in place
 (roster order is preserved minus the removed address); the `PlayerState`
 entry is deleted so a subsequent `join_arena` is treated as a fresh join.
 
-### pub fn `load_player` — line 866
+### pub fn `load_player` — line 1113
 
 Load a single player's state, or `None` if they never joined.
 
-### pub fn `save_start_deadline` — line 920
+### pub fn `save_start_deadline` — line 1171
 
 Lobby start deadline (#1579), or `0` when none is configured.
 
-### pub fn `save_paused_at` — line 940
+### pub fn `save_paused_at` — line 1203
 
 Ledger timestamp at which the protocol admin paused this arena (#1629).
 
@@ -961,7 +1136,7 @@ Ledger timestamp at which the protocol admin paused this arena (#1629).
 the case of a pause recorded before the role split, which carries no
 timestamp and is therefore treated as already expired.
 
-### pub fn `load_commitment` — line 984
+### pub fn `load_commitment` — line 1292
 
 Returns the commitment hash for `(player, round)`, or `None` when:
   - the player never committed, OR
@@ -970,77 +1145,91 @@ Returns the commitment hash for `(player, round)`, or `None` when:
 Resolution callers should treat `None` as an absent / late commitment
 and score the player as having not participated.
 
-### pub fn `remove_player_choice` — line 1011
+### pub fn `remove_player_choice` — line 1319
 
 Remove a single player's choice for a round (#1075: clear stale choice on elimination).
 No-op when the entry has already expired or was never written.
 
-### pub fn `prize_claimed` — line 1095
+### pub fn `prize_claimed` — line 1458
 
 Returns true once the prize has been claimed for this arena. Read inside
 `claim` so a reentrant call sees the flag and bails out with
 `PrizeAlreadyClaimed` before the token transfer can run a second time.
 
-### pub fn `mark_prize_claimed` — line 1106
+### pub fn `mark_prize_claimed` — line 1469
 
 Persist the prize-claimed flag. MUST be called before any external
 (cross-contract) call in `claim` so that a malicious token contract
 re-entering the arena cannot replay the claim.
 
-### pub fn `load_funds_in_vault` — line 1115
+### pub fn `load_funds_in_vault` — line 1478
 
 Whether a settlement-time vault withdrawal failed and the principal is
 still parked in the vault (#1631). Refunds are blocked while this is set.
 
-### pub fn `save_funds_in_vault` — line 1124
+### pub fn `save_funds_in_vault` — line 1487
 
 Persist the funds-in-vault flag (#1631).
 
-### pub fn `reentrancy_guard_entered` — line 1132
+### pub fn `load_settlement_top_up` — line 1495
+
+Cumulative accepted settlement top-ups (#1901).
+
+### pub fn `save_settlement_top_up` — line 1506
+
+Record an accepted settlement top-up (#1901). Called only after the
+tokens have been pulled into the arena, so the accumulator never
+claims funding the settlement pool does not hold.
+
+### pub fn `reentrancy_guard_entered` — line 1514
 
 Return whether a state-changing entry point is already executing.
 
-### pub fn `enter_reentrancy_guard` — line 1141
+### pub fn `enter_reentrancy_guard` — line 1523
 
 Set the temporary reentrancy guard before state-changing logic performs
 any checks/effects/interactions.
 
-### pub fn `exit_reentrancy_guard` — line 1153
+### pub fn `exit_reentrancy_guard` — line 1535
 
 Clear the temporary reentrancy guard after a guarded entry point exits.
 
-### pub fn `save_sponsor` — line 1207
+### pub fn `clear_refund_claimed` — line 1591
+
+Undo `set_refund_claimed` when the transfer it guarded did not happen.
+
+### pub fn `save_sponsor` — line 1598
 
 Record the payer who funded a sponsored entry (#1715).
 
-### pub fn `remove_sponsor` — line 1214
+### pub fn `remove_sponsor` — line 1605
 
 Remove the sponsor record when a player leaves the lobby (#1715).
 
-### pub fn `refund_recipient` — line 1223
+### pub fn `refund_recipient` — line 1614
 
 Who receives an entry-fee refund for `player` (#1715). Sponsored
 entries return the fee to the payer who funded it; self-funded entries
 return it to the player.
 
-### pub fn `load_platform_fee_bps` — line 1260
+### pub fn `load_platform_fee_bps` — line 1651
 
 Global platform fee in basis points. Defaults to 1000 (10%) until the
 admin calls `update_platform_fee`. New arenas snapshot this value into
 their `ArenaConfig.platform_fee_bps` at `initialize` time.
 
-### pub fn `load_oracle_freshness_policy` — line 1279
+### pub fn `load_oracle_freshness_policy` — line 1670
 
 Per-instance oracle freshness policy (#1512). Defaults to
 `OracleFreshnessPolicy::default_policy()` until the admin calls
 `set_oracle_freshness_policy` — mirrors `load_platform_fee_bps`'s
 read-with-default pattern above.
 
-### pub fn `peek_sponsor` — line 1364
+### pub fn `peek_sponsor` — line 1754
 
 Read-only sponsor lookup used by `get_player_status` (#1715).
 
-### pub fn `clear_round_data` — line 1379
+### pub fn `clear_round_data` — line 1769
 
 Clear all players' choices and commitments for the specified round.
 Since commitments and choices now live in temporary storage (#1612),
@@ -1048,7 +1237,7 @@ explicit removal is optional — entries will expire on their own TTL.
 This helper is retained for callers that want to release storage
 immediately (e.g. after resolution) rather than waiting for expiry.
 
-### pub fn `clear_resolution` — line 1440
+### pub fn `clear_resolution` — line 1833
 
 Drop all paged-resolution state. Called by `finalize_resolution` once
 the round is committed, and when a fresh resolution is created.
@@ -1065,15 +1254,15 @@ Computes the execution timestamp for a proposed WASM hash upgrade.
 
 ## `contract/arena/src/types.rs`
 
-### pub fn `validate_leaderboard_limit` — line 16
+### pub fn `validate_leaderboard_limit` — line 17
 
 Validate a requested leaderboard size before persisting it.
 
-### pub fn `validate_freshness_policy` — line 69
+### pub fn `validate_freshness_policy` — line 70
 
 Validate a freshness policy before persisting it (startup/reconfiguration
 validation, per #1512's acceptance criteria).
 
-### pub fn `to_byte` — line 110
+### pub fn `to_byte` — line 111
 
 Returns the canonical byte representation used in the commitment hash.

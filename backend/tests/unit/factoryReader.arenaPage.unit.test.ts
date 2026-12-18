@@ -1,5 +1,5 @@
 /**
- * Unit tests for `getFactoryArenaPage` / `decodeArenaMetadata` (#1391).
+ * Unit tests for `FactoryReader.getArenaPage` (#1391).
  *
  * These build ScVal fixtures the same way soroban-sdk's #[contracttype]
  * derive actually encodes `ArenaMetadata`/`ArenaStatus`
@@ -8,17 +8,15 @@
  * particular: `ArenaStatus` is a fieldless Rust enum, which encodes as a
  * one-element `ScVec` containing the variant's `Symbol` (`Vec([Symbol("Active")])`),
  * not a bare Symbol/string — this is the bug `decodeArenaMetadata` had to be
- * fixed to handle (see onChainReader.ts).
+ * fixed to handle (see factoryReader.ts).
  */
 import { test } from "node:test";
 import assert from "node:assert";
-import { Address, nativeToScVal, rpc, xdr } from "@stellar/stellar-sdk";
+import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 
-import {
-  getFactoryArenaPage,
-  FactoryReadError,
-  setRpcServerForTest,
-} from "../../src/services/onChainReader";
+import { createChainReaders } from "../../src/services/chain";
+import type { ChainRpc } from "../../src/services/chain/contractViewClient";
+import { FactoryReadError } from "../../src/services/chain/factoryReader";
 
 process.env.SOROBAN_RPC_URL ??= "https://soroban-testnet.stellar.org";
 process.env.STELLAR_NETWORK_PASSPHRASE ??= "Test SDF Network ; September 2015";
@@ -74,7 +72,7 @@ function encodePage(arenas: ArenaFixtureInput[]): xdr.ScVal {
   return xdr.ScVal.scvVec(arenas.map(encodeArenaMetadata));
 }
 
-function stubServerReturning(retval: xdr.ScVal): rpc.Server {
+function stubServerReturning(retval: xdr.ScVal): ChainRpc {
   return {
     getAccount: async () => ({
       accountId: () => HOST,
@@ -86,18 +84,18 @@ function stubServerReturning(retval: xdr.ScVal): rpc.Server {
       result: { retval },
       latestLedger: 1,
     }),
-  } as unknown as rpc.Server;
+  } as unknown as ChainRpc;
 }
 
-function stubServerThrowing(err: Error): rpc.Server {
+function stubServerThrowing(err: Error): ChainRpc {
   return {
     getAccount: async () => {
       throw err;
     },
-  } as unknown as rpc.Server;
+  } as unknown as ChainRpc;
 }
 
-function stubServerSimulationError(message: string): rpc.Server {
+function stubServerSimulationError(message: string): ChainRpc {
   return {
     getAccount: async () => ({
       accountId: () => HOST,
@@ -107,14 +105,10 @@ function stubServerSimulationError(message: string): rpc.Server {
     simulateTransaction: async () => ({
       error: message,
     }),
-  } as unknown as rpc.Server;
+  } as unknown as ChainRpc;
 }
 
-test.afterEach(() => {
-  setRpcServerForTest(null);
-});
-
-test("getFactoryArenaPage: normal path decodes a full page correctly", async () => {
+test("getArenaPage: normal path decodes a full page correctly", async () => {
   const fixtures: ArenaFixtureInput[] = [
     {
       arena_address: ARENA_ID_1,
@@ -133,9 +127,9 @@ test("getFactoryArenaPage: normal path decodes a full page correctly", async () 
       created_at: 1_700_000_100,
     },
   ];
-  setRpcServerForTest(stubServerReturning(encodePage(fixtures)));
+  const { factory } = createChainReaders(stubServerReturning(encodePage(fixtures)));
 
-  const result = await getFactoryArenaPage(FACTORY_ID, 0, 50);
+  const result = await factory.getArenaPage(FACTORY_ID, 0, 50);
 
   assert.strictEqual(result.length, 2);
   assert.deepStrictEqual(result[0], {
@@ -149,15 +143,15 @@ test("getFactoryArenaPage: normal path decodes a full page correctly", async () 
   assert.strictEqual(result[1]!.status, "Pending");
 });
 
-test("getFactoryArenaPage: boundary — empty page (end of list) decodes to an empty array", async () => {
-  setRpcServerForTest(stubServerReturning(encodePage([])));
+test("getArenaPage: boundary — empty page (end of list) decodes to an empty array", async () => {
+  const { factory } = createChainReaders(stubServerReturning(encodePage([])));
 
-  const result = await getFactoryArenaPage(FACTORY_ID, 1000, 50);
+  const result = await factory.getArenaPage(FACTORY_ID, 1000, 50);
 
   assert.deepStrictEqual(result, []);
 });
 
-test("getFactoryArenaPage: boundary — all four ArenaStatus variants decode correctly", async () => {
+test("getArenaPage: boundary — all four ArenaStatus variants decode correctly", async () => {
   const statuses: Array<ArenaFixtureInput["status"]> = [
     "Pending",
     "Active",
@@ -172,9 +166,9 @@ test("getFactoryArenaPage: boundary — all four ArenaStatus variants decode cor
     status,
     created_at: 1_700_000_000 + i,
   }));
-  setRpcServerForTest(stubServerReturning(encodePage(fixtures)));
+  const { factory } = createChainReaders(stubServerReturning(encodePage(fixtures)));
 
-  const result = await getFactoryArenaPage(FACTORY_ID, 0, 50);
+  const result = await factory.getArenaPage(FACTORY_ID, 0, 50);
 
   assert.deepStrictEqual(
     result.map((r) => r.status),
@@ -182,11 +176,11 @@ test("getFactoryArenaPage: boundary — all four ArenaStatus variants decode cor
   );
 });
 
-test("getFactoryArenaPage: retry-relevant — RPC/network failure throws FactoryReadError, not an empty page", async () => {
-  setRpcServerForTest(stubServerThrowing(new Error("ECONNRESET")));
+test("getArenaPage: retry-relevant — RPC/network failure throws FactoryReadError, not an empty page", async () => {
+  const { factory } = createChainReaders(stubServerThrowing(new Error("ECONNRESET")));
 
   await assert.rejects(
-    () => getFactoryArenaPage(FACTORY_ID, 0, 50),
+    () => factory.getArenaPage(FACTORY_ID, 0, 50),
     (err: unknown) => {
       assert.ok(err instanceof FactoryReadError);
       assert.match((err as Error).message, /simulation failed/);
@@ -195,11 +189,11 @@ test("getFactoryArenaPage: retry-relevant — RPC/network failure throws Factory
   );
 });
 
-test("getFactoryArenaPage: retry-relevant — Soroban simulation error throws FactoryReadError", async () => {
-  setRpcServerForTest(stubServerSimulationError("host invocation failed"));
+test("getArenaPage: retry-relevant — Soroban simulation error throws FactoryReadError", async () => {
+  const { factory } = createChainReaders(stubServerSimulationError("host invocation failed"));
 
   await assert.rejects(
-    () => getFactoryArenaPage(FACTORY_ID, 0, 50),
+    () => factory.getArenaPage(FACTORY_ID, 0, 50),
     (err: unknown) => {
       assert.ok(err instanceof FactoryReadError);
       return true;
@@ -207,7 +201,7 @@ test("getFactoryArenaPage: retry-relevant — Soroban simulation error throws Fa
   );
 });
 
-test("getFactoryArenaPage: invalid input — malformed arena_address is rejected without silently dropping the record", async () => {
+test("getArenaPage: invalid input — malformed arena_address is rejected without silently dropping the record", async () => {
   const entries = [
     new xdr.ScMapEntry({
       key: nativeToScVal("arena_address", { type: "symbol" }),
@@ -235,10 +229,10 @@ test("getFactoryArenaPage: invalid input — malformed arena_address is rejected
     }),
   ];
   const malformed = xdr.ScVal.scvVec([xdr.ScVal.scvMap(entries)]);
-  setRpcServerForTest(stubServerReturning(malformed));
+  const { factory } = createChainReaders(stubServerReturning(malformed));
 
   await assert.rejects(
-    () => getFactoryArenaPage(FACTORY_ID, 0, 50),
+    () => factory.getArenaPage(FACTORY_ID, 0, 50),
     (err: unknown) => {
       assert.ok(err instanceof FactoryReadError);
       assert.match((err as Error).message, /not a valid Soroban contract id/);
@@ -247,7 +241,7 @@ test("getFactoryArenaPage: invalid input — malformed arena_address is rejected
   );
 });
 
-test("getFactoryArenaPage: invalid input — unrecognized status is rejected", async () => {
+test("getArenaPage: invalid input — unrecognized status is rejected", async () => {
   const fixture: ArenaFixtureInput = {
     arena_address: ARENA_ID_1,
     pool_id: 1,
@@ -268,10 +262,10 @@ test("getFactoryArenaPage: invalid input — unrecognized status is rejected", a
     return e;
   });
   const malformed = xdr.ScVal.scvVec([xdr.ScVal.scvMap(mapEntries)]);
-  setRpcServerForTest(stubServerReturning(malformed));
+  const { factory } = createChainReaders(stubServerReturning(malformed));
 
   await assert.rejects(
-    () => getFactoryArenaPage(FACTORY_ID, 0, 50),
+    () => factory.getArenaPage(FACTORY_ID, 0, 50),
     (err: unknown) => {
       assert.ok(err instanceof FactoryReadError);
       assert.match((err as Error).message, /not a recognized ArenaStatus/);
@@ -280,11 +274,11 @@ test("getFactoryArenaPage: invalid input — unrecognized status is rejected", a
   );
 });
 
-test("getFactoryArenaPage: invalid input — non-array retval is rejected", async () => {
-  setRpcServerForTest(stubServerReturning(nativeToScVal(42, { type: "u32" })));
+test("getArenaPage: invalid input — non-array retval is rejected", async () => {
+  const { factory } = createChainReaders(stubServerReturning(nativeToScVal(42, { type: "u32" })));
 
   await assert.rejects(
-    () => getFactoryArenaPage(FACTORY_ID, 0, 50),
+    () => factory.getArenaPage(FACTORY_ID, 0, 50),
     (err: unknown) => {
       assert.ok(err instanceof FactoryReadError);
       assert.match((err as Error).message, /non-array result/);

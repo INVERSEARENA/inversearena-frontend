@@ -1,4 +1,5 @@
 import { Schema, model, type Document } from "mongoose";
+import { env } from "../../config/env";
 import type { IntentKind, IntentStatus, TransactionIntentRecord } from "../../types/transactionIntent";
 import { env } from "../../config/env";
 

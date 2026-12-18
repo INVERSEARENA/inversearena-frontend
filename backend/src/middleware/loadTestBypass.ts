@@ -13,6 +13,7 @@
  */
 
 import { timingSafeEqual } from "node:crypto";
+import { env } from "../config/env";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { env } from "../config/env";
 

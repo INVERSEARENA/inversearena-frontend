@@ -51,6 +51,7 @@ import { logger } from "./utils/logger";
 import { env } from "./config/env";
 import { startEventLoopMonitoring, stopEventLoopMonitoring } from "./metrics/domains/ops.metrics";
 import { closeSharedXdrDecodePool } from "./services/xdrDecodePool";
+import { closeChainReaders } from "./services/chain";
 
 const PORT = Number(env.PORT ?? 3001);
 const CONTRACT_ID_REGEX = /^C[A-Z2-7]{55}$/;
@@ -238,6 +239,8 @@ async function main() {
       httpServer,
       txQueue,
       stopWorkers: async () => {
+        // First, so workers draining below are not held up by a slow RPC.
+        closeChainReaders();
         await Promise.all([
           reconciler.close(),
           outboxDispatcher.stop(),

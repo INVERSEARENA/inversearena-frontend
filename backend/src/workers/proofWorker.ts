@@ -6,6 +6,7 @@
  */
 
 import { Worker, type Job } from 'bullmq';
+import { env } from '../config/env';
 import { PrismaClient } from '@prisma/client';
 import type { ProofGenerationJob, ProofGenerationResult } from '../types/proof';
 import { AsyncProofBundleService } from '../services/asyncProofBundleService';

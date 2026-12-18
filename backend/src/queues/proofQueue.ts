@@ -1,4 +1,5 @@
 import { Queue } from 'bullmq';
+import { env } from '../config/env';
 import type { ProofGenerationJob } from '../types/proof';
 import { env } from '../config/env';
 

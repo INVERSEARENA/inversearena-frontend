@@ -18,7 +18,7 @@ import {
   type RematchReaders,
 } from "../../src/services/rematchService";
 import type { OnChainReadResult } from "../../src/types/onChainRead";
-import type { OnChainGameState } from "../../src/services/onChainReader";
+import type { OnChainGameState } from "../../src/services/chain/arenaReader";
 import { ArenaService } from "../../src/services/arenaService";
 import { redis } from "../../src/cache/redisClient";
 import type { CreateArenaInput } from "../../src/types/arena";

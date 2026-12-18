@@ -64,6 +64,7 @@ impl Protocol {
 
     fn with_factory(register: impl FnOnce(&Env) -> Address) -> Self {
         let env = Env::default();
+        env.cost_estimate().budget().reset_unlimited();
         env.mock_all_auths_allowing_non_root_auth();
         let factory = FactoryContractClient::new(&env, &register(&env));
         let token = env
@@ -261,6 +262,8 @@ fn local_and_global_pauses_are_lifted_independently() {
     let protocol = Protocol::new();
     protocol.initialize_factory();
     let arena = protocol.arena();
+    // A pause recorded at timestamp 0 counts as expired (#1629).
+    protocol.env.ledger().with_mut(|li| li.timestamp = 1);
     let player = protocol.player();
     let reason = Symbol::new(&protocol.env, "maint");
 
@@ -325,10 +328,11 @@ fn global_pause_check_budget_is_one_factory_read() {
     std::println!("is_globally_paused (factory WASM): {check:?}");
 
     // Factory instance + code: the flag lives in instance storage, so the
-    // check adds no entry of its own and never writes.
+    // check adds no entry of its own and never writes. It does keep those two
+    // entries alive (#1828).
     assert_eq!(check.read_entries, 2);
     assert_eq!(check.write_entries, 0);
-    assert_eq!(check.persistent_entry_rent_bumps, 0);
+    assert_eq!(check.persistent_entry_rent_bumps, 2);
 
     let arena = protocol.arena_from(protocol.env.register(crate::WASM, ()));
     let player = protocol.player();

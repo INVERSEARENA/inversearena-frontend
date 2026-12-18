@@ -1,10 +1,11 @@
 import { PrismaClient } from "@prisma/client";
 import { ArenaStats } from "../types/arena";
+import { getChainReaders } from "./chain";
 import {
-  getOnChainSnapshotOrThrow,
   mapGameStateToStatus,
+  type ArenaReader,
   type OnChainArenaSnapshot,
-} from "./onChainReader";
+} from "./chain/arenaReader";
 import { getCurrentLedgerSequence } from "./ledgerClock";
 import { getRollbackGuard } from "./ledgerContinuity";
 import { getSorobanBreaker } from "../utils/circuitBreaker";
@@ -18,7 +19,10 @@ interface VerifiedOnChainSnapshot extends OnChainArenaSnapshot {
 }
 
 export class ArenaStatsService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(
+    private prisma: PrismaClient,
+    private readonly arenaReader: Pick<ArenaReader, "getSnapshotOrThrow"> = getChainReaders().arena,
+  ) {}
 
   async getArenaStats(arenaId: string): Promise<ArenaStats> {
     const arena = await this.prisma.arena.findFirst({ where: { id: arenaId, network: getConfiguredNetwork() },
@@ -194,7 +198,9 @@ export class ArenaStatsService {
     vaultContractAddress: string,
   ): Promise<VerifiedOnChainSnapshot> {
     const [snapshot, ledgerSequence] = await Promise.all([
-      getSorobanBreaker().fire(() => getOnChainSnapshotOrThrow(contractAddress, vaultContractAddress)),
+      getSorobanBreaker().fire(() =>
+        this.arenaReader.getSnapshotOrThrow(contractAddress, vaultContractAddress),
+      ),
       getCurrentLedgerSequence(), // already circuit-breaker-wrapped internally
     ]);
 

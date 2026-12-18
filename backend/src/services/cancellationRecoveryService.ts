@@ -1,6 +1,7 @@
 /** Cancellation recovery is derived from typed round data and live contract state. */
 import { PrismaClient, type Arena, type Round } from "@prisma/client";
-import { readOnChainGameState, readOnChainPlayerStatus } from "./onChainReader";
+import { getChainReaders } from "./chain";
+import type { ArenaReader } from "./chain/arenaReader";
 import { isVerifiedRead } from "../types/onChainRead";
 import type { PlayerChoice } from "../types/round";
 import { getConfiguredNetwork } from "../config/network";
@@ -47,7 +48,11 @@ function collectParticipants(rounds: Round[]): Map<string, ParticipantStake> {
 }
 
 export class CancellationRecoveryService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(
+    private prisma: PrismaClient,
+    private readonly arenaReader: Pick<ArenaReader, "readGameState" | "readPlayerStatus"> =
+      getChainReaders().arena,
+  ) {}
 
   async getArenaRecovery(arenaId: string): Promise<ArenaCancellationRecovery | null> {
     const arena = await this.prisma.arena.findFirst({ where: { id: arenaId, network: getConfiguredNetwork() },
@@ -55,7 +60,7 @@ export class CancellationRecoveryService {
     });
     if (!arena) return null;
 
-    const chainState = await readOnChainGameState(arena.id);
+    const chainState = await this.arenaReader.readGameState(arena.id);
     if (!isVerifiedRead(chainState) || chainState.value !== "Cancelled") return null;
 
     const participants = collectParticipants(arena.rounds);
@@ -80,7 +85,7 @@ export class CancellationRecoveryService {
     for (const arena of arenas) {
       const participant = collectParticipants(arena.rounds).get(userId);
       if (!participant) continue;
-      const state = await readOnChainGameState(arena.id);
+      const state = await this.arenaReader.readGameState(arena.id);
       if (!isVerifiedRead(state) || state.value !== "Cancelled") continue;
       results.push(await this.toRecovery(arena, participant, user.walletAddress));
     }
@@ -93,7 +98,7 @@ export class CancellationRecoveryService {
     walletAddress: string,
   ): Promise<ParticipantRecovery> {
     const status = walletAddress
-      ? await readOnChainPlayerStatus(arena.id, walletAddress)
+      ? await this.arenaReader.readPlayerStatus(arena.id, walletAddress)
       : null;
     const recoveryStatus: RecoveryStatus = status && isVerifiedRead(status) && status.value.joined
       ? status.value.refundClaimed ? "confirmed" : "refundable"

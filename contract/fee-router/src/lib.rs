@@ -584,8 +584,8 @@ impl FeeRouterContract {
     pub fn commit_destination_share(env: Env) -> Result<(), FeeRouterError> {
         let reserve_key = storage::DataKey::PendingReserveShare;
         let jackpot_key = storage::DataKey::PendingJackpotShare;
-        let change = RouterStorage::load_pending_destination_share(&env, reserve_key.clone())
-            .or_else(|| RouterStorage::load_pending_destination_share(&env, jackpot_key.clone()))
+        let change = RouterStorage::load_pending_destination_share(&env, &reserve_key)
+            .or_else(|| RouterStorage::load_pending_destination_share(&env, &jackpot_key))
             .ok_or(FeeRouterError::NoPendingDestinationShare)?;
 
         if env.ledger().timestamp() < change.execute_after {
@@ -639,8 +639,8 @@ impl FeeRouterContract {
         Self::require_admin(&env)?;
         let reserve_key = storage::DataKey::PendingReserveShare;
         let jackpot_key = storage::DataKey::PendingJackpotShare;
-        let found = RouterStorage::load_pending_destination_share(&env, reserve_key.clone()).is_some()
-            || RouterStorage::load_pending_destination_share(&env, jackpot_key.clone()).is_some();
+        let found = RouterStorage::load_pending_destination_share(&env, &reserve_key).is_some()
+            || RouterStorage::load_pending_destination_share(&env, &jackpot_key).is_some();
         if !found {
             return Err(FeeRouterError::NoPendingDestinationShare);
         }

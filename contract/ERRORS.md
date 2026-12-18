@@ -42,8 +42,6 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | Code | Variant | Meaning |
 | --- | --- | --- |
 | 1 | `Unauthorized` | Returned when a caller attempts to perform an operation they are not authorized to perform. |
-| 2 | `CannotCancelStartedGame` | Kept for on-chain backward compatibility (discriminant 2). Prefer `InvalidGameState`. |
-| 3 | `NotInitialised` | Kept for on-chain backward compatibility (discriminant 3). Prefer `NotInitialized`. |
 | 4 | `RoundNotActive` | Returned when a player attempts to reveal their choice before the commitment phase has ended (i.e. before the `commit_deadline` has passed), or when the admin attempts to resolve a round when the arena is not in the `Active` state. |
 | 5 | `RoundNotStarted` | Returned during round resolution when no round start timestamp is recorded in storage. |
 | 6 | `GracePeriodNotElapsed` | Returned when trying to resolve a round before the grace period (round duration) has not yet passed. |
@@ -91,6 +89,8 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 48 | `MigrationPending` | Returned when a state-changing entrypoint detects a storage layout older than `CURRENT_STORAGE_VERSION` and requires explicit migration. |
 | 49 | `FundsInVault` | Returned by `claim_refund` while the arena's principal is still held by the yield vault because a cancellation-time withdrawal failed (#1631). The arena cannot pay refunds from its own balance until `retry_withdraw` succeeds. Appended; existing ordinals unchanged. |
 | 50 | `NoProtocolAdmin` | Returned by a protocol-only entry point when the arena cannot resolve a protocol admin (#1629). The arena reads its protocol admin from the factory that deployed it, so this means the factory is not a contract, or predates the `admin` view that #1629 added. |
+| 51 | `InvalidSettlementTopUp` | Returned by `top_up_settlement` when the amount is not positive (#1901), or when the arena is already `Settled`/`Cancelled` or the prize has been claimed — a top-up after settlement can never reach the settlement pool, so accepting it would silently strand the reserve's funds inside a finished arena. |
+| 52 | `NotInvited` | Returned when joining a 1v1 challenge that was sent to someone else (#1925). |
 
 ### `factory` — `FactoryError`
 
@@ -123,6 +123,7 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 25 | `OutstandingLiabilities` | The integration still carries liabilities — indexed pools that are still live, or pools created before the registry tracked them — so it cannot be disabled yet (#1688). The emergency removal path (`remove_approved_vault` and friends) is unaffected by this guard. |
 | 26 | `IntegrationNotApproved` | The entry is not approved, so it cannot be reactivated (#1688). |
 | 27 | `MigrationPending` | — |
+| 28 | `ChallengesDisabled` | No neutral host is configured to run 1v1 challenges (#1925). |
 
 ### `fee_router` — `FeeRouterError`
 
@@ -141,6 +142,11 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 11 | `InvalidSplitBps` | A committed split would route more than 100% of a flush to staking + reserve + jackpot (#1901, #1903). Conservation guard. |
 | 12 | `DestinationNotSet` | A destination's share is non-zero but its contract address has not been configured. The flush defers (balance preserved) rather than silently re-routing that slice to the treasury. |
 | 13 | `NoPendingDestinationShare` | No timelocked destination-share change has been proposed. |
+| 14 | `Paused` | The router is paused; no fees are taken in or flushed. |
+| 15 | `MigrationPending` | Storage is in an older layout; call `migrate` first. |
+| 16 | `NoPendingUpgrade` | No upgrade has been proposed. |
+| 17 | `UpgradeTimelockPending` | The timelock on the pending upgrade has not yet elapsed. |
+| 18 | `UpgradeHashMismatch` | The hash passed to `upgrade` is not the proposed one. |
 
 ### `idle_strategy` — `StrategyError`
 
@@ -195,6 +201,21 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 23 | `InvalidCap` | A daily cap must be positive (#1632). |
 | 24 | `MigrationPending` | Storage layout requires explicit migration. |
 
+### `reserve` — `ReserveError`
+
+| Code | Variant | Meaning |
+| --- | --- | --- |
+| 1 | `NotInitialized` | — |
+| 2 | `AlreadyInitialized` | — |
+| 3 | `Unauthorized` | — |
+| 4 | `InvalidAmount` | A cover or deposit amount was zero or negative. |
+| 5 | `InvalidCap` | A configured cap was negative or above `MAX_CAP_ATOMIC`. |
+| 6 | `PerArenaCapExceeded` | The arena's cumulative cover would exceed its per-arena cap. |
+| 7 | `DailyCapExceeded` | The cumulative cover for the current UTC day would exceed the per-day cap. |
+| 8 | `InsufficientBalance` | The reserve holds less than the requested cover. |
+| 9 | `ArithmeticOverflow` | A checked arithmetic operation would overflow i128. |
+| 10 | `NoPendingAdmin` | No pending admin transfer has been proposed. |
+
 ### `rwa_adapter` — `RwaError`
 
 | Code | Variant | Meaning |
@@ -216,6 +237,10 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 15 | `CapExceeded` | Deposit or rebalance would push a strategy past its allocation cap. |
 | 16 | `UnknownStrategy` | Strategy address is not registered on this adapter. |
 | 17 | `StrategyBindingMismatch` | The strategy reports a different vault or token than this adapter's, so it would reject deposits or distort share pricing (#1882). |
+| 18 | `StrategyOverReported` | A strategy reports more assets than it was given plus the yield cap allows (#1888). |
+| 19 | `StrategyDepositMismatch` | A strategy's `deposit` did not take exactly the amount offered (#1888). |
+| 20 | `FeeOnTransferToken` | The stake token delivers less than the amount transferred (#1888). |
+| 21 | `StrategyShortPaid` | A strategy's `withdraw` succeeded but the adapter's balance grew by less than it asked for (#1888). |
 
 ### `staking` — `StakingError`
 

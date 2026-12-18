@@ -25,7 +25,7 @@
  */
 import { Address } from "@stellar/stellar-sdk";
 import { env } from "../config/env";
-import { readContractView } from "./onChainReader";
+import { getChainReaders } from "./chain";
 
 /** Mirrors the factory contract's `RegistryState` enum (#1688). */
 export type RegistryLifecycleState = "Active" | "Deprecated" | "Disabled";
@@ -116,8 +116,7 @@ export async function readRegistryRevision(factoryContractId?: string): Promise<
   const contractId = factoryContractId ?? env.ARENA_FACTORY_CONTRACT_ID;
   if (!contractId) return 0;
   try {
-    const value = await readContractView(contractId, "get_registry_revision");
-    return Number(value as bigint | number);
+    return await getChainReaders().client.call(contractId, "get_registry_revision", [], Number);
   } catch {
     return 0;
   }
@@ -165,10 +164,12 @@ export async function readRegistryLifecycle(input: {
   const entries = await Promise.all(
     requested.map(async ({ kind, address }) => {
       try {
-        const raw = await readContractView(contractId, LIFECYCLE_VIEW[kind], [
-          new Address(address).toScVal(),
-        ]);
-        return decodeEntry(kind, address, raw);
+        return await getChainReaders().client.call(
+          contractId,
+          LIFECYCLE_VIEW[kind],
+          () => [new Address(address).toScVal()],
+          (raw) => decodeEntry(kind, address, raw),
+        );
       } catch {
         // The factory could not answer for this entry: treat it as active
         // (an unknown legacy entry), never as withdrawn.

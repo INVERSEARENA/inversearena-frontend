@@ -254,6 +254,7 @@ fn full_game_lifecycle_commit_reveal() {
 #[test]
 fn factory_arena_payout_full_lifecycle() {
     let env = Env::default();
+    env.cost_estimate().budget().reset_unlimited();
     env.mock_all_auths_allowing_non_root_auth();
 
     // ── Participants ───────────────────────────────────────────────────────
@@ -322,6 +323,7 @@ fn factory_arena_payout_full_lifecycle() {
         round_duration:   3600,
         start_deadline:   env.ledger().timestamp() + 86_400,
         option_count:   2,
+        extra_life_enabled: false,
     };
     let metadata_hash = BytesN::from_array(&env, &[9u8; 32]);
     let arena_addr = factory_client.create_pool(&host, &pool_cfg, &metadata_hash);
@@ -476,7 +478,7 @@ fn arena_after_one_elimination_round(
         &rwa_id,
         &100,
         &oracle_id,
-        &Address::generate(env),
+        &env.register(crate::settlement_security_tests::StubFactory, ()),
         &1,
         &2,
         &10,

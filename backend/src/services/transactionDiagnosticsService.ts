@@ -8,9 +8,8 @@
  * frontend/src/shared/lib/stellar/stellarRpcGateway: that class (and its
  * own dependency chain) lives outside backend/src, which this package's
  * tsconfig rootDir:"src" rejects for any import, confirmed by the
- * pre-existing, currently-broken cross-boundary import in
- * backend/src/services/onChainReader.ts (fails both `tsc --noEmit` and
- * ts-jest module loading).
+ * pre-existing cross-boundary import in
+ * backend/src/services/chain/index.ts (fails `tsc --noEmit`).
  */
 
 import { TransactionBuilder, rpc } from "@stellar/stellar-sdk";
