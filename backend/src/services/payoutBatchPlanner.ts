@@ -21,6 +21,17 @@ export const PAYOUT_MAX_BATCH_SIZE = 50;
 /** Fraction of each resource limit a batch may use. */
 export const DEFAULT_HEADROOM = 0.8;
 
+/** Returns the amount still available before the contract's daily cap. */
+export function remainingDailyPayoutCapacity(
+  dailyCap: bigint,
+  outflowToday: bigint,
+): bigint {
+  if (dailyCap < 0n || outflowToday < 0n) {
+    throw new RangeError("daily payout values must be non-negative");
+  }
+  return outflowToday >= dailyCap ? 0n : dailyCap - outflowToday;
+}
+
 export interface PayoutRecipient {
   arenaId: string;
   recipient: string;
