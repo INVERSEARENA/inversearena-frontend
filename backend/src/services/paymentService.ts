@@ -8,6 +8,7 @@ import type { ArenaReader } from "./chain/arenaReader";
 import { requireReadValue } from "../types/onChainRead";
 import { getPaymentConfig, type PaymentConfig } from "../config/paymentConfig";
 import type { TransactionRepository } from "../repositories/transactionRepository";
+import { TransactionStateMachine } from "./transactionStateMachine";
 import { payoutsSuccessTotal, txConfirmEnqueuedTotal, txConfirmWaitHistogram } from "../utils/metrics";
 import { CircuitOpenError, getSorobanBreaker, resetSorobanBreakerForTest, type CircuitBreaker } from "../utils/circuitBreaker";
 import type { Queue } from "bullmq";
@@ -157,10 +158,13 @@ export class PayoutOrchestrator {
   private readonly submitter: Submitter;
   private readonly arenaReader: Pick<ArenaReader, "readGameState">;
 
+  private readonly machine: TransactionStateMachine;
+
   constructor(
     private readonly transactions: TransactionRepository,
     options: PaymentServiceOptions = {}
   ) {
+    this.machine = new TransactionStateMachine(transactions);
     this.config = options.config ?? getPaymentConfig();
     this.rpcServer = options.rpcServer ?? new Server(this.config.sorobanRpcUrl);
     this.breaker = options.circuitBreaker ?? getSorobanBreaker();
@@ -283,7 +287,7 @@ export class PayoutOrchestrator {
     // could return a validly-signed transaction that redirects the payout.
     this.assertSignedTransactionMatches(signedXdr, transaction);
 
-    return this.transactions.update(transactionId, {
+    return this.machine.transition(transactionId, {
       signedXdr,
       status: "queued",
       errorMessage: null,
@@ -303,7 +307,7 @@ export class PayoutOrchestrator {
     }
 
     if (!transaction.signedXdr) {
-      const failed = await this.transactions.update(transaction.id, {
+      const failed = await this.machine.transition(transaction.id, {
         status: "failed",
         errorMessage: "Missing signed XDR for queued transaction",
         updatedAt: new Date(),
@@ -312,7 +316,7 @@ export class PayoutOrchestrator {
     }
 
     if (transaction.attempts >= this.config.maxAttempts) {
-      const failed = await this.transactions.update(transaction.id, {
+      const failed = await this.machine.transition(transaction.id, {
         status: "failed",
         errorMessage: `Max submit attempts reached (${this.config.maxAttempts})`,
         updatedAt: new Date(),
@@ -348,7 +352,7 @@ export class PayoutOrchestrator {
       }
 
       if (sendResult.status === "ERROR") {
-        const failed = await this.transactions.update(transaction.id, {
+        const failed = await this.machine.transition(transaction.id, {
           attempts,
           status: "failed",
           txHash: sendResult.hash,
@@ -359,7 +363,7 @@ export class PayoutOrchestrator {
       }
 
       if (sendResult.status === "TRY_AGAIN_LATER") {
-        const queued = await this.transactions.update(transaction.id, {
+        const queued = await this.machine.transition(transaction.id, {
           attempts,
           errorMessage: "Soroban requested retry later",
           updatedAt: new Date(),
@@ -367,7 +371,7 @@ export class PayoutOrchestrator {
         return { transaction: queued, submitted: false };
       }
 
-      const submitted = await this.transactions.update(transaction.id, {
+      const submitted = await this.machine.transition(transaction.id, {
         attempts,
         status: "submitted",
         txHash: sendResult.hash,
@@ -398,7 +402,7 @@ export class PayoutOrchestrator {
       return { transaction: submitted, submitted: true };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown submission failure";
-      const failed = await this.transactions.update(transaction.id, {
+      const failed = await this.machine.transition(transaction.id, {
         attempts,
         status: "failed",
         errorMessage: message,
@@ -438,7 +442,7 @@ export class PayoutOrchestrator {
 
     if (onChain.status === Api.GetTransactionStatus.SUCCESS) {
       payoutsSuccessTotal.inc({ asset: transaction.asset });
-      return this.transactions.update(transaction.id, {
+      return this.machine.transition(transaction.id, {
         status: "confirmed",
         confirmedAt: new Date(),
         updatedAt: new Date(),
@@ -447,7 +451,7 @@ export class PayoutOrchestrator {
     }
 
     if (onChain.status === Api.GetTransactionStatus.FAILED) {
-      return this.transactions.update(transaction.id, {
+      return this.machine.transition(transaction.id, {
         status: "failed",
         errorMessage: "Transaction failed on-chain",
         updatedAt: new Date(),
