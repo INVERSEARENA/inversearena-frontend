@@ -16,7 +16,7 @@
 import React, { useState, useEffect, useRef, useCallback, useContext } from "react";
 import { Modal } from "../ui/Modal";
 import { TransactionProgress } from "../ui/TransactionProgress";
-import { useTransactionFlow } from "@/shared-d/hooks/useTransactionFlow";
+import { useTransactionFlow } from "@/shared/lib/hooks/useTransactionFlow";
 import { WalletContext } from "@/features/wallet/components/WalletProvider";
 
 // ---------------------------------------------------------------------------

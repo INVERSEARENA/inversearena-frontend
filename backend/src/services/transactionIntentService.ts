@@ -9,7 +9,10 @@ import {
   intentOutcomeTotal,
   intentResumedTotal,
   intentSignRetryTotal,
+  intentSweepDurationSeconds,
+  intentSweepExpiredTotal,
 } from "../utils/metrics";
+import type { IntentStatus } from "../types/transactionIntent";
 import type {
   CreateIntentRequest,
   CreateIntentResult,
@@ -51,6 +54,9 @@ function generateRecordId(): string {
   }
   return `intent_${Date.now()}_${Math.random().toString(16).slice(2, 10)}`;
 }
+
+const STALE_SWEEP_STATUSES: IntentStatus[] = ["built", "awaiting_signature", "submitted"];
+const STALE_SWEEP_ERROR = "Intent expired before reaching a terminal status";
 
 const TERMINAL_STATUSES: ReadonlySet<TransactionIntentRecord["status"]> = new Set([
   "confirmed",
@@ -312,14 +318,24 @@ export class TransactionIntentService {
    * idempotent no-ops once an intent is already terminal (#1381's
    * "restart during work" edge case).
    */
-  async expireStaleIntents(limit = 100): Promise<number> {
-    const candidates = await this.intents.listByStatus(["built", "awaiting_signature", "submitted"], limit);
-    let expiredCount = 0;
-    for (const candidate of candidates) {
-      const result = await this.expireIfStale(candidate);
-      if (result.status === "expired") expiredCount += 1;
+  async expireStaleIntents(chunkSize = 500): Promise<number> {
+    const started = Date.now();
+    let expiredTotal = 0;
+    for (;;) {
+      const expired = await this.intents.expireOlderThan(
+        new Date(),
+        STALE_SWEEP_STATUSES,
+        chunkSize,
+        STALE_SWEEP_ERROR,
+      );
+      for (const intent of expired) this.recordTerminal(intent);
+      expiredTotal += expired.length;
+      // A short chunk means the backlog is drained for now.
+      if (expired.length < chunkSize) break;
     }
-    return expiredCount;
+    intentSweepExpiredTotal.inc(expiredTotal);
+    intentSweepDurationSeconds.observe((Date.now() - started) / 1000);
+    return expiredTotal;
   }
 
   private async requireOwnedIntent(intentId: string, ownerWallet: string): Promise<TransactionIntentRecord> {

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useWallet } from "@/features/wallet/hooks/useWallet";
 import { SocialCard } from "@/components/arena-v2/modals/SocialCard";
-import { formatCount } from "@/shared-d/utils/formatters";
+import { formatCount } from "@/shared/lib/formatters";
 import {
   fetchRematchConfig,
   type RematchConfig,

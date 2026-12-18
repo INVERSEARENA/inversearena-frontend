@@ -13,7 +13,7 @@ import { Loader2, CheckCircle2, XCircle, ExternalLink, AlertTriangle, Clock } fr
 import type {
   TransactionFlowStage,
   TransactionFailureReason,
-} from "@/shared-d/hooks/useTransactionFlow";
+} from "@/shared/lib/hooks/useTransactionFlow";
 
 // ---------------------------------------------------------------------------
 // Types
