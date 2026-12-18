@@ -1,0 +1,49 @@
+name: PR preview stack
+
+# Brings up an isolated copy of the local dev stack (docker-compose.dev.yml) for
+# each pull request, under its own compose project name so previews never share
+# containers, volumes or ports with each other or with a developer's own stack.
+# The stack is torn down when the PR closes.
+#
+# Forked PRs have no access to repository secrets and are skipped.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    name: ${{ github.event.action == 'closed' && 'Tear down preview' || 'Start preview' }}
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROJECT: pr-${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tear down preview stack
+        if: github.event.action == 'closed'
+        run: docker compose -p "$PROJECT" -f docker-compose.dev.yml down --volumes --remove-orphans
+
+      - name: Start preview stack
+        if: github.event.action != 'closed'
+        run: |
+          docker compose -p "$PROJECT" -f docker-compose.dev.yml up -d --wait --wait-timeout 300
+
+      - name: Verify preview services are healthy
+        if: github.event.action != 'closed'
+        run: |
+          docker compose -p "$PROJECT" -f docker-compose.dev.yml ps
+          curl -fsS http://localhost:8000/health >/dev/null
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose -p "$PROJECT" -f docker-compose.dev.yml logs --no-color --tail=200

@@ -123,6 +123,11 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+const DEFAULT_EVIDENCE_CONCURRENCY = 4;
+
+/** The subset of a proof bundle that evidence derivation reads. */
+type ProofBundleLike = Awaited<ReturnType<RoundProofBundleService['getProofBundle']>> & object;
+
 export class DisputeEvidenceService {
   private readonly roundRepo: RoundRepository;
 
@@ -136,10 +141,48 @@ export class DisputeEvidenceService {
     this.roundRepo = new RoundRepository(prisma);
   }
 
+  /**
+   * Generates evidence packages for several requestors of one round. The round's
+   * proof bundle is loaded once and shared by every package, and package generation
+   * runs with bounded concurrency so a large round cannot exhaust the connection pool.
+   */
+  async generatePackagesForRound(
+    arenaId: string,
+    roundNumber: number,
+    requestors: EvidenceRequestor[],
+    concurrency = DEFAULT_EVIDENCE_CONCURRENCY,
+  ): Promise<Array<{ requestor: EvidenceRequestor; package?: DisputeEvidencePackage; error?: unknown }>> {
+    const round = await this.roundRepo.findByArenaAndNumber(arenaId, roundNumber);
+    if (!round) {
+      throw new EvidenceRoundNotFoundError(arenaId, roundNumber);
+    }
+    const bundle = this.proofBundleService.getProofBundle(round.id);
+    bundle.catch(() => undefined); // surfaced per package below, never as an unhandled rejection
+
+    const width = Math.max(1, Math.min(concurrency, requestors.length));
+    const results: Array<{ requestor: EvidenceRequestor; package?: DisputeEvidencePackage; error?: unknown }> =
+      new Array(requestors.length);
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < requestors.length) {
+        const index = next++;
+        const requestor = requestors[index];
+        try {
+          results[index] = { requestor, package: await this.generatePackage(arenaId, roundNumber, requestor, { bundle }) };
+        } catch (error) {
+          results[index] = { requestor, error };
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: width }, worker));
+    return results;
+  }
+
   async generatePackage(
     arenaId: string,
     roundNumber: number,
     requestor: EvidenceRequestor,
+    options: { bundle?: Promise<ProofBundleLike | null> } = {},
   ): Promise<DisputeEvidencePackage> {
     const start = Date.now();
     const log = contextLogger();
@@ -177,7 +220,7 @@ export class DisputeEvidenceService {
       });
 
       const { eliminated, survived, aggregate } =
-        await this.deriveOutcomeProof(round, requestor.userId, decisionRecords, unavailable);
+        await this.deriveOutcomeProof(round, requestor.userId, decisionRecords, unavailable, options.bundle);
 
       this.derivePayoutRecord(round, requestor.userId, decisionRecords);
       await this.deriveRefundRecord(arenaId, requestor.userId, decisionRecords);
@@ -303,6 +346,7 @@ export class DisputeEvidenceService {
     userId: string,
     decisionRecords: EvidenceDecisionRecord[],
     unavailable: EvidenceUnavailableEntry[],
+    preloadedBundle?: Promise<ProofBundleLike | null>,
   ): Promise<{
     eliminated?: boolean;
     survived?: boolean;
@@ -317,7 +361,10 @@ export class DisputeEvidenceService {
     };
 
     try {
-      const bundle = await this.proofBundleService.getProofBundle(round.id);
+      const bundle = await (preloadedBundle ?? this.proofBundleService.getProofBundle(round.id));
+      if (!bundle) {
+        throw new Error('proof bundle unavailable');
+      }
       const eliminated = bundle.eliminatedPlayers.includes(userId);
       const survived = bundle.survivors.includes(userId);
 
