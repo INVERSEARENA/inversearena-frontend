@@ -322,3 +322,31 @@ export async function refreshQueueMetrics(
     queueRefreshDuration.observe({ queue: snapshotQueueName }, Math.max(0, elapsed));
   }
 }
+
+export const workerRunsTotal = createCounter(
+  {
+    name: "worker_runs_total",
+    help: "Total number of background worker executions by worker and result",
+    labelNames: ["worker", "result"],
+  },
+  { domain: "queue" },
+);
+
+export const workerRunDurationSeconds = createHistogram(
+  {
+    name: "worker_run_duration_seconds",
+    help: "Duration of background worker executions in seconds",
+    labelNames: ["worker"],
+    buckets: [0.01, 0.05, 0.1, 0.5, 1, 5, 15, 60],
+  },
+  { domain: "queue" },
+);
+
+export const workerLastSuccessTimestamp = createGauge(
+  {
+    name: "worker_last_success_timestamp_seconds",
+    help: "Unix timestamp in seconds of the last successful worker execution",
+    labelNames: ["worker"],
+  },
+  { domain: "queue" },
+);

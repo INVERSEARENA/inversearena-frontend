@@ -26,6 +26,12 @@ export interface ArenaCancellationRecovery {
   participants: ParticipantRecovery[];
   totalRefundable: number;
   totalRefunded: number;
+  verified?: boolean;
+}
+
+export interface BatchRecoveryOptions {
+  concurrency?: number;
+  budgetMs?: number;
 }
 
 type ParticipantStake = { userId: string; totalStaked: number };
@@ -72,6 +78,113 @@ export class CancellationRecoveryService {
       this.toRecovery(arena, participant, walletById.get(participant.userId) ?? ""),
     ));
     return this.buildArenaRecovery(arena, records);
+  }
+
+  /**
+   * Batched recovery lookup for up to N candidate arenas (#1947).
+   * Loads all arenas/rounds in one DB query and all participant wallets in one
+   * DB query, then performs bounded-concurrency chain reads within `budgetMs`.
+   */
+  async getArenaRecoveries(
+    arenaIds: string[],
+    options: BatchRecoveryOptions = {},
+  ): Promise<ArenaCancellationRecovery[]> {
+    const uniqueIds = [...new Set(arenaIds.filter(Boolean))];
+    if (uniqueIds.length === 0) return [];
+
+    const concurrency = Math.max(1, options.concurrency ?? 8);
+    const deadline =
+      options.budgetMs !== undefined && options.budgetMs > 0
+        ? Date.now() + options.budgetMs
+        : Number.POSITIVE_INFINITY;
+
+    const arenas = await this.prisma.arena.findMany({
+      where: { id: { in: uniqueIds }, network: getConfiguredNetwork() },
+      include: { rounds: { orderBy: { roundNumber: "asc" } } },
+    });
+    if (arenas.length === 0) return [];
+
+    const participantsByArena = new Map<string, Map<string, ParticipantStake>>();
+    const allUserIds = new Set<string>();
+    for (const arena of arenas) {
+      const participants = collectParticipants(arena.rounds);
+      participantsByArena.set(arena.id, participants);
+      for (const userId of participants.keys()) {
+        allUserIds.add(userId);
+      }
+    }
+
+    const users = allUserIds.size
+      ? await this.prisma.user.findMany({
+          where: { id: { in: [...allUserIds] } },
+        })
+      : [];
+    const walletById = new Map(users.map((u) => [u.id, u.walletAddress]));
+
+    const arenaById = new Map(arenas.map((a) => [a.id, a]));
+    const orderedArenas = uniqueIds
+      .map((id) => arenaById.get(id))
+      .filter((a): a is (typeof arenas)[number] => a !== undefined);
+
+    const results: Array<ArenaCancellationRecovery | null> = new Array(
+      orderedArenas.length,
+    ).fill(null);
+
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      while (cursor < orderedArenas.length) {
+        const idx = cursor++;
+        const arena = orderedArenas[idx];
+        const participants = participantsByArena.get(arena.id) ?? new Map();
+
+        if (Date.now() >= deadline) {
+          const unverifiedRecords: ParticipantRecovery[] = [
+            ...participants.values(),
+          ].map((p) => ({
+            userId: p.userId,
+            walletAddress: walletById.get(p.userId) ?? "",
+            arenaId: arena.id,
+            arenaName: `Arena ${arena.id.slice(0, 8)}`,
+            totalStaked: p.totalStaked,
+            recoveryStatus: "refundable",
+            refundAmount: p.totalStaked,
+            failureReason: "Verification budget exceeded; unverified partial result.",
+          }));
+          results[idx] = {
+            ...this.buildArenaRecovery(arena, unverifiedRecords),
+            verified: false,
+          };
+          continue;
+        }
+
+        const chainState = await this.arenaReader.readGameState(arena.id);
+        if (!isVerifiedRead(chainState) || chainState.value !== "Cancelled") {
+          continue;
+        }
+
+        const records = await Promise.all(
+          [...participants.values()].map((participant) =>
+            this.toRecovery(
+              arena,
+              participant,
+              walletById.get(participant.userId) ?? "",
+            ),
+          ),
+        );
+        results[idx] = {
+          ...this.buildArenaRecovery(arena, records),
+          verified: true,
+        };
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, orderedArenas.length) }, () =>
+        worker(),
+      ),
+    );
+
+    return results.filter((r): r is ArenaCancellationRecovery => r !== null);
   }
 
   async getUserRecoveryStatus(userId: string): Promise<ParticipantRecovery[]> {
