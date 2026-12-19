@@ -7,7 +7,7 @@
 use soroban_sdk::{
     Address, Bytes, BytesN, Env, IntoVal, Symbol, Vec,
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
-    contract, contractimpl, token,
+    contract, contractimpl, symbol_short, token,
     xdr::ToXdr,
 };
 
@@ -38,6 +38,8 @@ mod settlement_security_tests;
 mod refund_batch_tests;
 #[cfg(test)]
 mod temp_storage_tests;
+#[cfg(test)]
+mod wind_down_tests;
 mod eliminations;
 mod events;
 mod fuzz_tests;
@@ -65,6 +67,10 @@ pub trait FactoryInterface {
     fn reclaim_creator_stake(env: Env, arena: Address);
     fn update_arena_status(env: Env, pool_id: u32, status: ArenaStatus);
     fn is_globally_paused(env: Env) -> bool;
+    /// The registry revision, bumped on every lifecycle change (#1973).
+    fn get_registry_revision(env: Env) -> u64;
+    /// Whether the vault, oracle or token is `Disabled` in the registry (#1973).
+    fn dependency_disabled(env: Env, vault: Address, oracle: Address, token: Address) -> bool;
     /// The factory's current protocol admin (#1629). The arena reads this to
     /// resolve who holds the protocol powers — upgrade, platform fee, pause —
     /// so a factory-level admin rotation takes effect on every arena at once.
@@ -649,6 +655,7 @@ impl ArenaContract {
         }
         let config = ArenaStorage::load_config(env)?;
         Self::require_not_paused(env, &config)?;
+        Self::require_dependencies_enabled(env, &config)?;
         if config.state != GameState::Open {
             return Err(ArenaError::InvalidGameState);
         }
@@ -1037,6 +1044,60 @@ impl ArenaContract {
         Ok(())
     }
 
+    /// Wind down an arena whose vault, oracle or stake token the factory
+    /// registry has disabled (#1973).
+    ///
+    /// Permissionless: anyone (the keeper in practice) may call it once a
+    /// dependency is `Disabled`. Policy, identical for every phase: the arena
+    /// is cancelled rather than allowed to finish, because completing a round
+    /// against a dependency operators declared unsafe is the exposure this
+    /// path exists to end.
+    ///
+    /// - `Open` (lobby or intermission): cancelled; entry fees are refundable.
+    /// - `Active` (commit or reveal phase): the round is abandoned and the
+    ///   arena cancelled; every player who ever joined, eliminated or not,
+    ///   claims their entry fee back with `claim_refund` (as `expire_arena`).
+    /// - `Finished` / `Settled` / `Cancelled`: refused, there is nothing left
+    ///   to expose or the arena is already refundable.
+    ///
+    /// The vault principal is withdrawn on a best-effort basis exactly as in
+    /// every other cancellation; if the disabled vault refuses, `funds_in_vault`
+    /// is set and `retry_withdraw` finishes the job later. Conservation holds
+    /// because no balance is touched here beyond the shared cancel path.
+    ///
+    /// # Errors
+    /// - `ArenaError::NotInitialized` if `initialize` has not been called.
+    /// - `ArenaError::ContractPaused` / `ArenaError::GloballyPaused` while paused.
+    /// - `ArenaError::InvalidGameState` if the arena is `Finished`, `Settled`
+    ///   or `Cancelled`.
+    /// - `ArenaError::WindDownNotRequired` if no dependency is `Disabled`.
+    ///
+    /// # Events
+    /// Emits `WINDDOWN` with the state the arena was in and its resolved
+    /// round count, then `arena_cancelled`.
+    pub fn wind_down(env: Env) -> Result<(), ArenaError> {
+        ArenaStorage::require_current_storage_version(&env)?;
+        ArenaStorage::enter_reentrancy_guard(&env)?;
+        let mut config = ArenaStorage::load_config(&env)?;
+        Self::require_not_paused(&env, &config)?;
+        if !state_machine::can_wind_down(&config.state) {
+            return Err(ArenaError::InvalidGameState);
+        }
+        if !Self::dependency_disabled(&env, &config) {
+            return Err(ArenaError::WindDownNotRequired);
+        }
+
+        env.events().publish(
+            (symbol_short!("WINDDOWN"),),
+            (config.state.clone(), config.round_count),
+        );
+        Self::transition_to_cancelled(&env, &mut config);
+        ArenaEvents::arena_cancelled(&env, &config.admin);
+
+        ArenaStorage::exit_reentrancy_guard(&env);
+        Ok(())
+    }
+
     /// Return a paginated list of all players and their current state.
     ///
     /// Pages are zero-indexed and contain up to 50 entries each. Returns an
@@ -1288,6 +1349,7 @@ impl ArenaContract {
         let mut config = ArenaStorage::load_config(&env)?;
         config.admin.require_auth();
         Self::require_not_paused(&env, &config)?;
+        Self::require_dependencies_enabled(&env, &config)?;
 
         if duration_seconds < MIN_ROUND_DURATION_SECONDS || duration_seconds > MAX_ROUND_DURATION_SECONDS {
             return Err(ArenaError::InvalidDuration);
@@ -1346,6 +1408,7 @@ impl ArenaContract {
         caller.require_auth();
         let mut config = ArenaStorage::load_config(&env)?;
         Self::require_not_paused(&env, &config)?;
+        Self::require_dependencies_enabled(&env, &config)?;
         if config.state != GameState::Open || config.round_count == 0 {
             return Err(ArenaError::InvalidGameState);
         }
@@ -2241,6 +2304,47 @@ impl ArenaContract {
             Ok(Ok(true)) => Err(ArenaError::GloballyPaused),
             _ => Ok(()),
         }
+    }
+
+    /// Reject while the factory registry lists any of this arena's integrations
+    /// as `Disabled` (#1973).
+    fn require_dependencies_enabled(env: &Env, config: &ArenaConfig) -> Result<(), ArenaError> {
+        if Self::dependency_disabled(env, config) {
+            return Err(ArenaError::DependencyDisabled);
+        }
+        Ok(())
+    }
+
+    /// Whether the registry disables the arena's vault, oracle or stake token.
+    ///
+    /// The verdict is cached against the registry revision: the cheap
+    /// `get_registry_revision` call always runs, and the three-entry lookup
+    /// runs only when the revision has moved since the cached verdict. Fails
+    /// open, like the global pause, when the factory cannot answer (a version
+    /// that predates the lifecycle cannot disable anything).
+    fn dependency_disabled(env: &Env, config: &ArenaConfig) -> bool {
+        let factory = FactoryClient::new(env, &config.factory);
+        let revision = match factory.try_get_registry_revision() {
+            Ok(Ok(revision)) => revision,
+            _ => return false,
+        };
+        let key = symbol_short!("DEPCHK");
+        if let Some((cached_revision, disabled)) =
+            env.storage().instance().get::<_, (u64, bool)>(&key)
+            && cached_revision == revision
+        {
+            return disabled;
+        }
+        let disabled = matches!(
+            factory.try_dependency_disabled(
+                &config.yield_vault,
+                &config.oracle_contract,
+                &config.stake_token,
+            ),
+            Ok(Ok(true))
+        );
+        env.storage().instance().set(&key, &(revision, disabled));
+        disabled
     }
 
     /// Shared cancellation path: mark the arena `Cancelled`, release the pooled
