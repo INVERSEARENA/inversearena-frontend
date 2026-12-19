@@ -15,6 +15,7 @@ const config = {
         '^@/(.*)$': '<rootDir>/src/$1',
         '^motion/react$': '<rootDir>/src/__mocks__/motion-react.tsx',
         '^@creit-tech/stellar-wallets-kit$': '<rootDir>/src/__mocks__/stellar-wallets-kit.ts',
+        '^@creit-tech/stellar-wallets-kit/modules/wallet-connect$': '<rootDir>/src/__mocks__/stellar-wallets-kit-wallet-connect.ts',
     },
     testMatch: ['**/__tests__/**/*.test.[jt]s?(x)'],
 };

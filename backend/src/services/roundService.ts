@@ -4,6 +4,7 @@ import { StellarRpcGateway } from "../../../frontend/src/shared/lib/stellar/stel
 import { setSorobanSpanLedger, withSorobanRpcSpan } from "../utils/sorobanTracing";
 
 import { RoundRepository } from '../repositories/roundRepository';
+import { RoundYieldMaterializer } from './arenaYieldService';
 import {
   IdempotentCommandRepository,
   type IdempotentCommandAction,
@@ -485,6 +486,13 @@ export class RoundService {
         result,
         metadata
       );
+
+      // #1978: keep the materialized yield series in step with this round.
+      // Best-effort like the cache work below; the backfill script rebuilds
+      // an arena if this ever fails.
+      await new RoundYieldMaterializer(this.prisma)
+        .materializeFrom(round.arenaId, round.roundNumber)
+        .catch((err) => logger.warn({ arenaId: round.arenaId, err }, 'Round yield materialization failed'));
 
       arenaStateTransitionsTotal.inc({
         from_state: round.state,

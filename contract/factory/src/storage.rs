@@ -58,6 +58,12 @@ pub enum DataKey {
     RefundKeeper,
     /// #1925: Neutral account that hosts every 1v1 challenge arena.
     ChallengeHost,
+    /// #1971: Bond token, tier table and unbonding delay.
+    BondConfig,
+    /// #1971: A creator's bond.
+    CreatorBond(Address),
+    /// #1971: Sum of every bond held, active and unbonding.
+    BondedTotal,
 }
 
 #[contracttype]
@@ -699,5 +705,19 @@ impl FactoryStorage {
         let key = DataKey::LiveUse(kind.clone(), address.clone());
         Self::extend_persistent_ttl(env, &key);
         env.storage().persistent().get(&key).unwrap_or(0)
+    }
+
+    pub fn load_bonded_total(env: &Env) -> i128 {
+        Self::extend_persistent_ttl(env, &DataKey::BondedTotal);
+        env.storage().persistent().get(&DataKey::BondedTotal).unwrap_or(0)
+    }
+
+    pub fn adjust_bonded_total(env: &Env, delta: i128) -> Result<(), FactoryError> {
+        let total = Self::load_bonded_total(env)
+            .checked_add(delta)
+            .ok_or(FactoryError::ArithmeticOverflow)?;
+        env.storage().persistent().set(&DataKey::BondedTotal, &total);
+        Self::extend_persistent_ttl(env, &DataKey::BondedTotal);
+        Ok(())
     }
 }

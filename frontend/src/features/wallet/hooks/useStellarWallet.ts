@@ -1,7 +1,6 @@
 import { StellarWalletsKit, Networks } from "@creit-tech/stellar-wallets-kit";
-import { FreighterModule } from "@creit-tech/stellar-wallets-kit/modules/freighter";
-import { xBullModule } from "@creit-tech/stellar-wallets-kit/modules/xbull";
-import { AlbedoModule } from "@creit-tech/stellar-wallets-kit/modules/albedo";
+import { buildKitModules } from "../lib/kitModules";
+import { clientEnv } from "@/shared/config/env/client";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { WalletStatus } from "../model/types";
 import { SignedXdrSchema } from "@/shared/lib/security-validation";
@@ -32,7 +31,12 @@ const STELLAR_PUBLIC_KEY_REGEX = /^G[A-Z2-7]{55}$/;
 // Key used to persist intentional disconnect so wallet extensions can't phantom-reconnect.
 export const WALLET_DISCONNECTED_KEY = StorageKey.WALLET_DISCONNECTED;
 
-const KIT_MODULES = () => [new xBullModule(), new FreighterModule(), new AlbedoModule()];
+const KIT_MODULES = (network: Networks) =>
+  buildKitModules({
+    network,
+    walletConnectProjectId: clientEnv.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID,
+    appOrigin: clientEnv.NEXT_PUBLIC_APP_ORIGIN,
+  });
 
 export function isValidStellarPublicKey(address: string): boolean {
   return STELLAR_PUBLIC_KEY_REGEX.test(address);
@@ -105,7 +109,7 @@ export const useStellarWallet = (network: Networks): WalletHook => {
 
     StellarWalletsKit.init({
       network: network,
-      modules: KIT_MODULES(),
+      modules: KIT_MODULES(network),
     });
     kitInitializedRef.current = true;
 
@@ -127,7 +131,7 @@ export const useStellarWallet = (network: Networks): WalletHook => {
       // The mount effect skips StellarWalletsKit.init() when auto-reconnect
       // was suppressed; initialize it now that the user explicitly connected.
       if (!kitInitializedRef.current) {
-        StellarWalletsKit.init({ network, modules: KIT_MODULES() });
+        StellarWalletsKit.init({ network, modules: KIT_MODULES(network) });
         kitInitializedRef.current = true;
       }
       const { address } = await StellarWalletsKit.authModal();
