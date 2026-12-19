@@ -15,7 +15,7 @@ import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
 import { apiError } from "../utils/apiError";
 import { ClaimInboxService } from "../services/claimInboxService";
-import { createCancellationRefundClaimSource } from "../services/claimInboxSources";
+import { createCancellationRefundClaimSource, createWindDownRefundClaimSource } from "../services/claimInboxSources";
 import { CancellationRecoveryService } from "../services/cancellationRecoveryService";
 import { getStellarConfig } from "../config/stellarConfig";
 import { maskWalletAddress } from "../utils/logger";
@@ -44,6 +44,7 @@ export function createClaimInboxRouter(
   // turning into a 500 on the first wallet that asks for its inbox.
   const { assetIssuers, networkPassphrase } = getStellarConfig();
   const projectionCheckpoints = new ArenaProjectionCheckpointStore(prisma);
+  const findWindDownRefunds = createWindDownRefundClaimSource(prisma);
 
   /**
    * Sponsor map for one arena from the checkpointed projection (#1715).
@@ -148,6 +149,15 @@ export function createClaimInboxRouter(
             updatedAt: participant.submittedAt ? new Date(participant.submittedAt) : null,
           });
         }
+      }
+      // Lobby-phase wind-downs have no rounds; add them unless already found (#1973).
+      const known = new Set(candidates.map((c) => c.arenaId));
+      try {
+        for (const refund of await findWindDownRefunds(walletAddress)) {
+          if (!known.has(refund.arenaId)) candidates.push(refund);
+        }
+      } catch (error) {
+        logger.warn({ subsystem: "claim-inbox", stage: "wind_down_refunds", err: error }, "wind-down refunds unavailable");
       }
       return candidates;
   };

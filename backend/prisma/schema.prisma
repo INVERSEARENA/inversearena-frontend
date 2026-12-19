@@ -938,3 +938,25 @@ enum ArenaMessageStatus {
   muted
   deleted
 }
+
+// Keeper progress for arenas wound down after a vault, oracle or token was
+// disabled in the factory registry (#1973). One row per arena.
+enum WindDownStatus {
+  pending
+  submitted
+  failed
+}
+
+model ArenaWindDown {
+  arenaId   String         @id @map("arena_id")
+  disabled  Json
+  status    WindDownStatus @default(pending)
+  attempts  Int            @default(0)
+  txHash    String?        @map("tx_hash")
+  lastError String?        @map("last_error")
+  createdAt DateTime       @default(now()) @map("created_at")
+  updatedAt DateTime       @updatedAt @map("updated_at")
+
+  @@index([status, updatedAt])
+  @@map("arena_wind_downs")
+}

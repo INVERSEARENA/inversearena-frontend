@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { ArenaStatsSkeleton } from "@/components/arena/ArenaStatsSkeleton";
 import { ChoiceSubmission } from "@/components/arena/ChoiceSubmission";
 import { TransactionModal, type TransactionProgress } from "@/components/modals/TransactionModal";
+import { DependencyWindDownBanner } from "@/features/arena/components/DependencyWindDownBanner";
 import { useWallet } from "@/features/wallet";
 import {
   buildJoinArenaTransaction,
@@ -97,6 +98,7 @@ export function ArenaLobbyClient({ arenaId, initialStats, initialParticipants, i
   return (
     <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(60,255,26,0.14),_transparent_36%),linear-gradient(180deg,_#050816_0%,_#07111d_42%,_#050816_100%)] px-4 py-6 text-white sm:px-6 lg:px-8">
       <main className="mx-auto flex w-full max-w-7xl flex-col gap-6">
+        <DependencyWindDownBanner vault={stellarConfig.rwaVaultContractId} oracle={stellarConfig.oracleContractId} />
         <section className="rounded-[32px] border border-white/10 bg-[#08101b]/95 p-6 shadow-[0_30px_100px_rgba(0,0,0,0.4)] backdrop-blur sm:p-8">
           <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
             <div className="space-y-4">
