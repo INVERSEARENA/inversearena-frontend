@@ -26,7 +26,7 @@ contract/
 │   ├── generate_abi_snapshots.sh   # ABI snapshot generation / CI check
 │   └── optimize_and_check_wasm.sh  # WASM build + size budget enforcement
 ├── ARCHITECTURE.md          # System design and contract interaction model
-├── CONTRACTS.md             # Detailed entrypoint and storage specs
+├── (generated contract API docs live in docs-portal/data/contracts/)
 ├── DATA_MODEL.md            # On-chain data structures
 ├── EVENTS.md                # Contract event definitions
 ├── ERRORS.md                # Error codes and conditions
@@ -126,7 +126,7 @@ node scripts/generate-contract-errors.mjs --check
 
 1. Pick an issue from the tracker.
 2. Read `ARCHITECTURE.md` to understand where your contract fits in the system.
-3. Read the relevant `CONTRACTS.md` section for the expected entrypoints and storage layout.
+3. Read the generated [contract API reference](../docs-portal/data/contracts/index.md) for entrypoints and storage layout.
 4. Implement, test, and add a snapshot test before opening a PR.
 5. Run `./scripts/generate_abi_snapshots.sh` to generate an initial ABI snapshot.
 

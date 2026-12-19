@@ -263,5 +263,5 @@ Routers deployed before these entrypoints existed cannot gain them. Flush and re
 ## Related Documents
 
 - [Contract Architecture](../contract/ARCHITECTURE.md)
-- [Payout Contract](../contract/CONTRACTS.md)
+- [Payout Contract API](../docs-portal/data/contracts/payout.md)
 - [Arena State Integration](../frontend/docs/ARENA_STATE_INTEGRATION.md)
