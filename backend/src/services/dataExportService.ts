@@ -7,7 +7,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { JackpotAwardStatus, Prisma, type PrismaClient } from "@prisma/client";
 import { model as mongoModel } from "mongoose";
 import "../db/models/apiKey.model";
 import "../db/models/auditLog.model";
@@ -179,7 +179,7 @@ export class DataExportService {
     const owner = { in: [...ids] };
     const [pending, awards, rewards, payouts] = await Promise.all([
       this.prisma.transaction.count({ where: { userId: owner, status: "PENDING" } }),
-      this.prisma.jackpotAward.count({ where: { winnerId: owner, status: { not: "paid" } } }),
+      this.prisma.jackpotAward.count({ where: { winnerId: owner, status: { not: JackpotAwardStatus.paid } } }),
       this.prisma.referralReward.count({
         where: {
           referralCode: { referrerId: owner },
