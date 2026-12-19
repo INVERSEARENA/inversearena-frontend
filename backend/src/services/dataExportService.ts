@@ -9,16 +9,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { model as mongoModel } from "mongoose";
-import "../db/models/apiKey.model";
-import "../db/models/auditLog.model";
-import "../db/models/dataExportJob.model";
-import "../db/models/erasureRequest.model";
-import "../db/models/nonce.model";
-import "../db/models/profileNameClaim.model";
-import "../db/models/refreshToken.model";
-import "../db/models/transactionIntent.model";
-import "../db/models/user.model";
-import { TransactionModel } from "../db/models/transaction.model";
+import "../repositories/mongoModels";
+import { TransactionModel } from "../repositories/mongoModels";
 import { sessionStore } from "../cache/sessionStore";
 import { logger } from "../utils/logger";
 import { findPostgresUserId } from "./postgresUser";

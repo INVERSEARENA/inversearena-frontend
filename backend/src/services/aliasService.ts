@@ -26,7 +26,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { logger } from "../utils/logger";
 import { aliasUpdateTotal } from "../utils/metrics";
-import { UserModel } from "../db/models/user.model";
+import { UserModel } from "../repositories/mongoModels";
 import { apiError } from "../utils/apiError";
 import { env } from "../config/env";
 

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "crypto";
-import { AuditLogModel } from "../db/models/auditLog.model";
-import { ConfirmationTokenModel } from "../db/models/confirmationToken.model";
+import { AuditLogModel } from "../repositories/mongoModels";
+import { ConfirmationTokenModel } from "../repositories/mongoModels";
 import type { AuditLogEntry, RequestTokenResult } from "../types/admin";
 import { env } from "../config/env";
 
