@@ -15,7 +15,7 @@
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
-import { prisma } from "../db/prisma";
+import { withPrisma } from "../services/boundServices";
 import { apiError } from "../utils/apiError";
 import { CreatorTemplateService } from "../services/creatorTemplateService";
 import {
@@ -74,7 +74,7 @@ const ListQuerySchema = z.object({
 
 export function createCreatorTemplatesRouter(authMiddleware: RequestHandler): Router {
   const router = Router();
-  const service = new CreatorTemplateService(prisma, {
+  const service = withPrisma(CreatorTemplateService)({
     asset: env.STAKE_TOKEN_CONTRACT_ID ?? undefined,
     vault: env.RWA_VAULT_CONTRACT_ID ?? undefined,
     oracle: env.ORACLE_CONTRACT_ID ?? undefined,

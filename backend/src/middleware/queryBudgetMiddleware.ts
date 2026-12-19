@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
+import { isValidRequestId, newId } from "../utils/id";
 import {
   runWithQueryBudget,
   evaluateBudgetViolations,
@@ -64,10 +65,7 @@ export function queryBudgetMiddleware(
   res: Response,
   next: NextFunction,
 ): void {
-  const correlationId =
-    (req.headers["x-request-id"] as string) ||
-    (req as any).id ||
-    `req-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+  const correlationId = [req.headers["x-request-id"], (req as any).id].find(isValidRequestId) ?? newId("req");
 
   const isSafeRead = req.method === "GET" || req.method === "HEAD";
   const budget = getBudgetForRoute(req.path);

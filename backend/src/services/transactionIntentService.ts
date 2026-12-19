@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { uuidv7 } from "../utils/id";
 import { getIntentConfig, type IntentConfig } from "../config/intentConfig";
 import { playerLimitsService } from "./playerLimitsService";
 import type { TransactionIntentRepository } from "../repositories/transactionIntentRepository";
@@ -47,13 +48,6 @@ const CreateIntentRequestSchema = z.object({
 });
 
 const SignedXdrSchema = z.string().trim().min(20, "signedXdr is too short").max(200_000, "signedXdr is too large");
-
-function generateRecordId(): string {
-  if (globalThis.crypto?.randomUUID) {
-    return globalThis.crypto.randomUUID();
-  }
-  return `intent_${Date.now()}_${Math.random().toString(16).slice(2, 10)}`;
-}
 
 const STALE_SWEEP_STATUSES: IntentStatus[] = ["built", "awaiting_signature", "submitted"];
 const STALE_SWEEP_ERROR = "Intent expired before reaching a terminal status";
@@ -148,7 +142,7 @@ export class TransactionIntentService {
 
     const now = new Date();
     const intent: TransactionIntentRecord = {
-      id: generateRecordId(),
+      id: uuidv7(),
       idempotencyKey: request.idempotencyKey,
       kind: request.kind,
       ownerWallet,

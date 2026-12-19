@@ -12,6 +12,8 @@
 //! Active   → Finished    (resolve_round — exactly one survivor remains)
 //! Active   → Cancelled   (resolve_round — zero survivors, OR force_cancel_arena mid-game)
 //! Finished → Settled     (claim — prize distributed to the winner)
+//! Open     → Cancelled   (wind_down — a registry dependency was disabled, #1973)
+//! Active   → Cancelled   (wind_down — likewise, whichever phase the round is in)
 //! ```
 //!
 //! `Cancelled` and `Settled` are terminal — no transitions leave them.
@@ -33,6 +35,14 @@ pub fn can_transition(from: &GameState, to: &GameState) -> bool {
             | (Active, Cancelled)
             | (Finished, Settled)
     )
+}
+
+/// Whether `wind_down` may cancel an arena in `state` (#1973): every
+/// non-terminal state, i.e. exactly where funds can still be exposed to a
+/// disabled dependency. `Finished` is excluded because its prize is already
+/// determined and only awaits `claim`.
+pub fn can_wind_down(state: &GameState) -> bool {
+    matches!(state, GameState::Open | GameState::Active)
 }
 
 /// Guard requiring the arena to currently be in `expected`, returning `err`

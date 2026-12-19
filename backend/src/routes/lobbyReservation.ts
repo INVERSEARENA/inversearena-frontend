@@ -11,15 +11,14 @@ import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
 import { apiError } from "../utils/apiError";
-import { prisma } from "../db/prisma";
 import { ArenaStatsService } from "../services/arenaStatsService";
+import { ArenaRepository } from "../services/arenaRepository";
 import { lobbyReservationStore } from "../cache/lobbyReservationStore";
 import {
   createRateLimitMiddleware,
   getLobbyReservationRateLimitConfig,
 } from "../middleware/rateLimit";
 import { env } from "../config/env";
-import { getConfiguredNetwork } from "../config/network";
 
 const RESERVATION_TTL_SECONDS = Math.max(
   1,
@@ -32,7 +31,8 @@ const ArenaIdParamsSchema = z.object({
 
 export function createLobbyReservationRouter(authMiddleware: RequestHandler): Router {
   const router = Router();
-  const statsService = new ArenaStatsService(prisma);
+  const statsService = new ArenaStatsService();
+  const arenas = new ArenaRepository();
   const reservationLimiter = createRateLimitMiddleware(getLobbyReservationRateLimitConfig());
 
   /**
@@ -56,10 +56,7 @@ export function createLobbyReservationRouter(authMiddleware: RequestHandler): Ro
 
       const { id: arenaId } = ArenaIdParamsSchema.parse(req.params);
 
-      const arena = await prisma.arena.findFirst({ where: { id: arenaId, network: getConfiguredNetwork() },
-        select: { id: true },
-      });
-      if (!arena) {
+      if (!(await arenas.exists(arenaId))) {
         throw apiError(404, "ARENA_NOT_FOUND", `Arena with ID ${arenaId} not found`);
       }
 

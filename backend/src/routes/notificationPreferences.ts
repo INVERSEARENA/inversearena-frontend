@@ -7,13 +7,12 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
-import { prisma } from "../db/prisma";
 import {
   EMAIL_CATEGORIES,
   EMAIL_LOCALES,
   NotificationPreferencesService,
 } from "../services/notificationPreferencesService";
-import { ensurePostgresUserId } from "../services/postgresUser";
+import { resolvePostgresUserId } from "../services/postgresUser";
 import { apiError } from "../utils/apiError";
 import { STRING_LIMITS, boundedString } from "../validation/payloadLimits";
 
@@ -34,11 +33,11 @@ const UpdatePreferencesSchema = z.object({
 
 export function createNotificationPreferencesRouter(authMiddleware: any): Router {
   const router = Router();
-  const prefsService = new NotificationPreferencesService(prisma);
+  const prefsService = new NotificationPreferencesService();
 
   const currentUserId = (req: Request): Promise<string> => {
     if (!req.user) throw apiError(401, "UNAUTHORIZED", "Unauthorized");
-    return ensurePostgresUserId(prisma, req.user.walletAddress);
+    return resolvePostgresUserId(req.user.walletAddress);
   };
 
   /**

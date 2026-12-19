@@ -1,5 +1,5 @@
 import { prisma } from "../db/prisma";
-import type { Jackpot, JackpotAward } from "@prisma/client";
+import { JackpotAwardStatus, type Jackpot, type JackpotAward } from "@prisma/client";
 import { logger } from "../utils/logger";
 
 export interface RecordAwardOptions {
@@ -121,7 +121,7 @@ export class JackpotService {
             winnerId,
             amountAtomic,
             awardReason,
-            status: "pending",
+            status: JackpotAwardStatus.pending,
             idempotencyKey,
             destinationAccount: options.destinationAccount,
             sourceTxHash: options.sourceTxHash,
@@ -141,7 +141,7 @@ export class JackpotService {
           winnerId,
           amountAtomic,
           awardReason,
-          status: "pending",
+          status: JackpotAwardStatus.pending,
           idempotencyKey,
           destinationAccount: options.destinationAccount,
           sourceTxHash: options.sourceTxHash,
@@ -156,7 +156,7 @@ export class JackpotService {
       // Claim both pending awards and failed ones that still have attempts
       // left (#1903: retry after a failed tx is part of the payout loop).
       const pending = await tx.jackpotAward.findMany({
-        where: { status: { in: ["pending", "failed"] } },
+        where: { status: { in: [JackpotAwardStatus.pending, JackpotAwardStatus.failed] } },
         orderBy: { createdAt: "asc" },
         take: limit,
       });
@@ -164,7 +164,7 @@ export class JackpotService {
       for (const award of pending) {
         const updated = await tx.jackpotAward.updateMany({
           where: { id: award.id, status: award.status },
-          data: { status: "processing", failureReason: null },
+          data: { status: JackpotAwardStatus.processing, failureReason: null },
         });
         if (updated.count === 1) claimed.push(award);
       }
@@ -174,7 +174,7 @@ export class JackpotService {
 
   async listPendingAwards(limit = 50): Promise<JackpotAward[]> {
     return prisma.jackpotAward.findMany({
-      where: { status: { in: ["pending", "failed"] } },
+      where: { status: { in: [JackpotAwardStatus.pending, JackpotAwardStatus.failed] } },
       orderBy: { createdAt: "asc" },
       take: limit,
     });
@@ -205,7 +205,7 @@ export class JackpotService {
 
   async updateAwardStatus(
     awardId: string,
-    status: "pending" | "processing" | "paid" | "failed",
+    status: JackpotAwardStatus,
     txHash?: string,
     failureReason?: string | null,
   ): Promise<JackpotAward> {
@@ -215,8 +215,8 @@ export class JackpotService {
         status,
         txHash: txHash || undefined,
         failureReason: failureReason === undefined ? undefined : failureReason,
-        attempts: status === "failed" ? { increment: 1 } : undefined,
-        paidAt: status === "paid" ? new Date() : undefined,
+        attempts: status === JackpotAwardStatus.failed ? { increment: 1 } : undefined,
+        paidAt: status === JackpotAwardStatus.paid ? new Date() : undefined,
       },
     });
   }

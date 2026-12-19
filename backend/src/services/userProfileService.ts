@@ -9,6 +9,7 @@
  */
 
 import type { PrismaClient } from "@prisma/client";
+import { prisma as defaultPrisma } from "../db/prisma";
 import { UserModel } from "../db/models/user.model";
 
 export interface ProfileSummary {
@@ -454,3 +455,7 @@ export async function updateUserPrivacySettings(
     hideFromSearch: current.hideFromSearch,
   };
 }
+
+/** `getPublicUserProfile` against the shared client, for callers outside the service layer. */
+export const lookupPublicUserProfile = (aliasOrAddress: string): Promise<PublicPlayerProfile> =>
+  getPublicUserProfile(defaultPrisma, aliasOrAddress);

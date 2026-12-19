@@ -8,7 +8,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
-import { prisma } from "../db/prisma";
+import { withPrisma } from "../services/boundServices";
 import { NotificationPreferencesService } from "../services/notificationPreferencesService";
 import { PushService, PushNotConfiguredError } from "../services/pushService";
 import { apiError } from "../utils/apiError";
@@ -28,8 +28,8 @@ const DeleteBodySchema = z.object({
 
 export function createPushSubscriptionsRouter(authMiddleware: any): Router {
   const router = Router();
-  const prefsService = new NotificationPreferencesService(prisma);
-  const pushService = new PushService(prisma, prefsService);
+  const prefsService = new NotificationPreferencesService();
+  const pushService = withPrisma(PushService)(prefsService);
 
   function toHttpError(error: unknown): never {
     if (error instanceof PushNotConfiguredError) {

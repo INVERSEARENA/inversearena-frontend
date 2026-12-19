@@ -1,4 +1,5 @@
 import { Address, TransactionBuilder, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { uuidv7 } from "../utils/id";
 import type { Transaction } from "@stellar/stellar-sdk";
 const { Api, Server } = rpc;
 import { z } from "zod";
@@ -100,13 +101,6 @@ const CreatePayoutRequestSchema = z.object({
   }
   return { ...request, arenaId };
 });
-
-function generateRecordId(): string {
-  if (globalThis.crypto?.randomUUID) {
-    return globalThis.crypto.randomUUID();
-  }
-  return `tx_${Date.now()}_${Math.random().toString(16).slice(2, 10)}`;
-}
 
 function deriveResponseMode(status: TransactionRecord["status"]): BuildPayoutResult["mode"] {
   return status === "queued" ? "queued" : "build_only";
@@ -242,7 +236,7 @@ export class PayoutOrchestrator {
     }
 
     const transaction: TransactionRecord = {
-      id: generateRecordId(),
+      id: uuidv7(),
       payoutId: request.payoutId,
       arenaId: request.arenaId ?? null,
       idempotencyKey: request.idempotencyKey,

@@ -13,7 +13,7 @@
  * under `daily_cap_exceeded` and no payout attempt is burned.
  */
 
-import type { Jackpot, JackpotAward } from "@prisma/client";
+import { JackpotAwardStatus, type Jackpot, type JackpotAward } from "@prisma/client";
 import { logger, reportErrorToSentry } from "../utils/logger";
 import { workerJobsPending, txsConfirmedTotal } from "../utils/metrics";
 import { env } from "../config/env";
@@ -110,7 +110,7 @@ export class JackpotAwardWorker {
         if (award.attempts >= this.maxAttempts) {
           await jackpotService.updateAwardStatus(
             award.id,
-            "failed",
+            JackpotAwardStatus.failed,
             undefined,
             "retries_exhausted",
           );
@@ -126,7 +126,7 @@ export class JackpotAwardWorker {
         if (remaining === 0n) {
           await jackpotService.updateAwardStatus(
             award.id,
-            "pending",
+            JackpotAwardStatus.pending,
             undefined,
             "daily_cap_exceeded",
           );
@@ -137,7 +137,7 @@ export class JackpotAwardWorker {
         if (!award.destinationAccount) {
           await jackpotService.updateAwardStatus(
             award.id,
-            "pending",
+            JackpotAwardStatus.pending,
             undefined,
             "missing_winner_address",
           );
@@ -151,7 +151,7 @@ export class JackpotAwardWorker {
         if (jackpot && jackpot.balanceAtomic < award.amountAtomic) {
           await jackpotService.updateAwardStatus(
             award.id,
-            "pending",
+            JackpotAwardStatus.pending,
             undefined,
             "insufficient_balance",
           );
@@ -183,7 +183,7 @@ export class JackpotAwardWorker {
             const retriable = submitted.status === "TRY_AGAIN_LATER";
             await jackpotService.updateAwardStatus(
               award.id,
-              retriable ? "pending" : "failed",
+              retriable ? JackpotAwardStatus.pending : JackpotAwardStatus.failed,
               submitted.hash || undefined,
               submitted.reason ?? (retriable ? "submission_retry" : "submission_failed"),
             );
@@ -192,14 +192,14 @@ export class JackpotAwardWorker {
             continue;
           }
 
-          await jackpotService.updateAwardStatus(award.id, "paid", submitted.hash, null);
+          await jackpotService.updateAwardStatus(award.id, JackpotAwardStatus.paid, submitted.hash, null);
           result.paid += 1;
           txsConfirmedTotal.inc({ status: "confirmed" });
           if (remaining > 0n) remaining -= award.amountAtomic;
         } catch (error) {
           await jackpotService.updateAwardStatus(
             award.id,
-            "failed",
+            JackpotAwardStatus.failed,
             undefined,
             "submission_error",
           );

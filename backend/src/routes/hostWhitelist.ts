@@ -1,7 +1,7 @@
 import { Router, type RequestHandler } from "express";
 import { Contract, Networks, TransactionBuilder, nativeToScVal, rpc } from "@stellar/stellar-sdk";
 import { z } from "zod";
-import type { PrismaClient } from "@prisma/client";
+import { HostWhitelistApplicationStatus, type PrismaClient } from "@prisma/client";
 import { asyncHandler } from "../middleware/validate";
 import { createRateLimitMiddleware, getPoolsRateLimitConfig } from "../middleware/rateLimit";
 import { apiError } from "../utils/apiError";
@@ -16,7 +16,7 @@ const approveSchema = reviewSchema.extend({ adminWallet: z.string().regex(/^G[A-
 const confirmSchema = z.object({ txHash: z.string().regex(/^[a-f0-9]{64}$/i) });
 
 function openApplicationWhere(wallet: string) {
-  return { wallet, status: { in: ["PENDING", "APPROVED"] } };
+  return { wallet, status: { in: [HostWhitelistApplicationStatus.PENDING, HostWhitelistApplicationStatus.APPROVED] } };
 }
 
 export function createHostWhitelistRouter(
@@ -49,7 +49,7 @@ export function createHostWhitelistRouter(
       if (!wallet) throw apiError(401, "UNAUTHENTICATED", "Wallet authentication required");
       const application = await prisma.hostWhitelistApplication.findFirst({ where: { wallet }, orderBy: { createdAt: "desc" } });
       // Confirmed means the reconciler observed add_to_whitelist on-chain.
-      res.json({ isWhitelisted: application?.status === "CONFIRMED", application });
+      res.json({ isWhitelisted: application?.status === HostWhitelistApplicationStatus.CONFIRMED, application });
     }),
   );
   router.get(
@@ -71,7 +71,7 @@ export function createHostWhitelistRouter(
     const input = approveSchema.parse(req.body);
     const application = await prisma.hostWhitelistApplication.findUnique({ where: { id: req.params.id } });
     if (!application) throw apiError(404, "APPLICATION_NOT_FOUND", "Whitelist application not found");
-    if (application.status !== "PENDING") throw apiError(409, "INVALID_STATE", "Only pending applications can be approved");
+    if (application.status !== HostWhitelistApplicationStatus.PENDING) throw apiError(409, "INVALID_STATE", "Only pending applications can be approved");
 
     const contractId = env.ARENA_FACTORY_CONTRACT_ID;
     const rpcUrl = env.SOROBAN_RPC_URL;
@@ -85,7 +85,7 @@ export function createHostWhitelistRouter(
       .build();
     const updated = await prisma.hostWhitelistApplication.update({
       where: { id: application.id },
-      data: { status: "APPROVED", reviewer: req.adminId ?? "admin", reviewNote: input.note, unsignedXdr: tx.toXDR(), reviewedAt: new Date() },
+      data: { status: HostWhitelistApplicationStatus.APPROVED, reviewer: req.adminId ?? "admin", reviewNote: input.note, unsignedXdr: tx.toXDR(), reviewedAt: new Date() },
     });
     res.json(updated);
   }));
@@ -93,16 +93,16 @@ export function createHostWhitelistRouter(
     const input = reviewSchema.parse(req.body);
     const application = await prisma.hostWhitelistApplication.findUnique({ where: { id: req.params.id } });
     if (!application) throw apiError(404, "APPLICATION_NOT_FOUND", "Whitelist application not found");
-    if (application.status !== "PENDING") throw apiError(409, "INVALID_STATE", "Only pending applications can be rejected");
-    res.json(await prisma.hostWhitelistApplication.update({ where: { id: application.id }, data: { status: "REJECTED", reviewer: req.adminId ?? "admin", reviewNote: input.note, reviewedAt: new Date() } }));
+    if (application.status !== HostWhitelistApplicationStatus.PENDING) throw apiError(409, "INVALID_STATE", "Only pending applications can be rejected");
+    res.json(await prisma.hostWhitelistApplication.update({ where: { id: application.id }, data: { status: HostWhitelistApplicationStatus.REJECTED, reviewer: req.adminId ?? "admin", reviewNote: input.note, reviewedAt: new Date() } }));
   }));
   admin.post("/whitelist-applications/:id/confirm", asyncHandler(async (req, res) => {
     const { txHash } = confirmSchema.parse(req.body);
     const application = await prisma.hostWhitelistApplication.findUnique({ where: { id: req.params.id } });
-    if (!application || application.status !== "APPROVED") throw apiError(409, "INVALID_STATE", "Only approved applications can be confirmed");
+    if (!application || application.status !== HostWhitelistApplicationStatus.APPROVED) throw apiError(409, "INVALID_STATE", "Only approved applications can be confirmed");
     // The reconciler calls this endpoint only after observing a successful
     // add_to_whitelist invocation; approval alone never implies on-chain state.
-    res.json(await prisma.hostWhitelistApplication.update({ where: { id: application.id }, data: { status: "CONFIRMED", txHash, confirmedAt: new Date() } }));
+    res.json(await prisma.hostWhitelistApplication.update({ where: { id: application.id }, data: { status: HostWhitelistApplicationStatus.CONFIRMED, txHash, confirmedAt: new Date() } }));
   }));
 
   router.use("/admin", admin);

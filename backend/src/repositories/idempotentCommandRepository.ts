@@ -1,7 +1,8 @@
-import { Prisma, PrismaClient } from '@prisma/client';
+import { IdempotentCommandStatus, Prisma, PrismaClient } from '@prisma/client';
+
+export { IdempotentCommandStatus };
 
 export type IdempotentCommandAction = 'resolve_round' | 'close_round';
-export type IdempotentCommandStatus = 'in_progress' | 'completed' | 'failed';
 
 export interface IdempotentCommandData<TResult = unknown> {
   id: string;
@@ -45,7 +46,7 @@ export class IdempotentCommandRepository {
           idempotencyKey,
           action,
           roundId,
-          status: 'in_progress',
+          status: IdempotentCommandStatus.in_progress,
         },
       });
       return this.mapRow(row);
@@ -68,7 +69,7 @@ export class IdempotentCommandRepository {
     await this.prisma.idempotentCommand.update({
       where: { idempotencyKey },
       data: {
-        status: 'completed',
+        status: IdempotentCommandStatus.completed,
         result: this.toJson(result),
         errorMessage: null,
         updatedAt: new Date(),
@@ -80,7 +81,7 @@ export class IdempotentCommandRepository {
     await this.prisma.idempotentCommand.update({
       where: { idempotencyKey },
       data: {
-        status: 'failed',
+        status: IdempotentCommandStatus.failed,
         errorMessage,
         updatedAt: new Date(),
       },
@@ -110,21 +111,21 @@ export class IdempotentCommandRepository {
    */
   async reclaimForRetry(
     idempotencyKey: string,
-    expectedStatus: 'failed' | 'in_progress',
+    expectedStatus: typeof IdempotentCommandStatus.failed | typeof IdempotentCommandStatus.in_progress,
     staleAfterMs: number,
   ): Promise<boolean> {
     const where =
-      expectedStatus === 'failed'
-        ? { idempotencyKey, status: 'failed' }
+      expectedStatus === IdempotentCommandStatus.failed
+        ? { idempotencyKey, status: IdempotentCommandStatus.failed }
         : {
             idempotencyKey,
-            status: 'in_progress',
+            status: IdempotentCommandStatus.in_progress,
             updatedAt: { lt: new Date(Date.now() - staleAfterMs) },
           };
 
     const reclaimed = await this.prisma.idempotentCommand.updateMany({
       where,
-      data: { status: 'in_progress', result: Prisma.JsonNull, errorMessage: null, updatedAt: new Date() },
+      data: { status: IdempotentCommandStatus.in_progress, result: Prisma.JsonNull, errorMessage: null, updatedAt: new Date() },
     });
     return reclaimed.count > 0;
   }
@@ -134,7 +135,7 @@ export class IdempotentCommandRepository {
     idempotencyKey: string;
     action: string;
     roundId: string;
-    status: string;
+    status: IdempotentCommandStatus;
     result: Prisma.JsonValue | null;
     errorMessage: string | null;
     createdAt: Date;
@@ -145,7 +146,7 @@ export class IdempotentCommandRepository {
       idempotencyKey: row.idempotencyKey,
       action: row.action as IdempotentCommandAction,
       roundId: row.roundId,
-      status: row.status as IdempotentCommandStatus,
+      status: row.status,
       result: row.result,
       errorMessage: row.errorMessage,
       createdAt: row.createdAt,

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "crypto";
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
+import { prisma as defaultPrisma } from "../db/prisma";
 
 export interface Invitation {
   code: string;
@@ -22,7 +23,7 @@ const INVITATION_VALIDITY_HOURS = 24;
 const INVITATION_MAX_USES = 100;
 
 export class InvitationService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(private prisma: PrismaClient = defaultPrisma) {}
 
   /**
    * Generate a new invitation code for an arena.
@@ -51,6 +52,13 @@ export class InvitationService {
       usedCount: 0,
       isActive: true,
     };
+  }
+
+  /** Persist an invitation produced by createInvitation. Codes are stored lower-cased. */
+  async saveInvitation({ createdAt: _createdAt, ...invitation }: Invitation): Promise<void> {
+    await this.prisma.invitation.create({
+      data: { ...invitation, code: invitation.code.toLowerCase() },
+    });
   }
 
   /**

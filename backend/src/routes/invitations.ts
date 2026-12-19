@@ -1,16 +1,26 @@
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
-import { prisma } from "../db/prisma";
 import { apiError } from "../utils/apiError";
 import { InvitationService } from "../services/invitationService";
+import { ArenaRepository } from "../services/arenaRepository";
 import { randomUUID } from "crypto";
 import { STRING_LIMITS, boundedString } from "../validation/payloadLimits";
-import { getConfiguredNetwork } from "../config/network";
 
 export function createInvitationsRouter(authMiddleware: RequestHandler): Router {
   const router = Router();
-  const invitationService = new InvitationService(prisma);
+  const invitationService = new InvitationService();
+  const arenas = new ArenaRepository();
+
+  const requireArenaCreator = async (arenaId: string, wallet: string, action: string) => {
+    const creator = await arenas.findCreator(arenaId);
+    if (creator === null) {
+      throw apiError(404, "ARENA_NOT_FOUND", `Arena ${arenaId} not found`);
+    }
+    if (creator !== wallet) {
+      throw apiError(403, "FORBIDDEN", `Only the arena creator can ${action}`);
+    }
+  };
 
   /**
    * POST /api/arenas/:id/invitations
@@ -32,33 +42,12 @@ export function createInvitationsRouter(authMiddleware: RequestHandler): Router 
         throw apiError(400, "INVALID_ARENA_ID", "Arena ID is required");
       }
 
-      // Verify arena exists and user is the creator
-      const arena = await prisma.arena.findFirst({ where: { id: arenaId, network: getConfiguredNetwork() },
-        select: { id: true, createdBy: true },
-      });
-
-      if (!arena) {
-        throw apiError(404, "ARENA_NOT_FOUND", `Arena ${arenaId} not found`);
-      }
-
-      if (arena.createdBy !== createdBy) {
-        throw apiError(403, "FORBIDDEN", "Only the arena creator can generate invitations");
-      }
+      await requireArenaCreator(arenaId, createdBy, "generate invitations");
 
       const invitation = await invitationService.createInvitation(arenaId, createdBy);
 
       // Store the invitation in database
-      await prisma.invitation.create({
-        data: {
-          code: invitation.code.toLowerCase(),
-          arenaId: invitation.arenaId,
-          createdBy: invitation.createdBy,
-          expiresAt: invitation.expiresAt,
-          maxUses: invitation.maxUses,
-          usedCount: 0,
-          isActive: true,
-        },
-      });
+      await invitationService.saveInvitation(invitation);
 
       res.status(201).json({
         invitation: {
@@ -133,18 +122,7 @@ export function createInvitationsRouter(authMiddleware: RequestHandler): Router 
         throw apiError(400, "INVALID_ARENA_ID", "Arena ID is required");
       }
 
-      // Verify arena exists and user is the creator
-      const arena = await prisma.arena.findFirst({ where: { id: arenaId, network: getConfiguredNetwork() },
-        select: { id: true, createdBy: true },
-      });
-
-      if (!arena) {
-        throw apiError(404, "ARENA_NOT_FOUND", `Arena ${arenaId} not found`);
-      }
-
-      if (arena.createdBy !== userWallet) {
-        throw apiError(403, "FORBIDDEN", "Only the arena creator can view invitations");
-      }
+      await requireArenaCreator(arenaId, userWallet, "view invitations");
 
       const invitations = await invitationService.listInvitations(arenaId);
 
@@ -179,18 +157,7 @@ export function createInvitationsRouter(authMiddleware: RequestHandler): Router 
         throw apiError(401, "UNAUTHORIZED", "User wallet address required");
       }
 
-      // Verify arena exists and user is the creator
-      const arena = await prisma.arena.findFirst({ where: { id: arenaId, network: getConfiguredNetwork() },
-        select: { id: true, createdBy: true },
-      });
-
-      if (!arena) {
-        throw apiError(404, "ARENA_NOT_FOUND", `Arena ${arenaId} not found`);
-      }
-
-      if (arena.createdBy !== userWallet) {
-        throw apiError(403, "FORBIDDEN", "Only the arena creator can revoke invitations");
-      }
+      await requireArenaCreator(arenaId, userWallet, "revoke invitations");
 
       await invitationService.revokeInvitation(code, arenaId);
 

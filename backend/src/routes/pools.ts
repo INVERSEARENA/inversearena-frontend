@@ -3,7 +3,8 @@ import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
 import { cacheMiddleware } from "../middleware/cache";
 import { CacheKeys, cacheTTL } from "../cache/cacheService";
-import { prisma } from "../db/prisma";
+import { ArenaRepository } from "../services/arenaRepository";
+import { PoolService } from "../services/poolService";
 import { createRateLimitMiddleware, getPoolsRateLimitConfig } from "../middleware/rateLimit";
 import type { RequestHandler } from "express";
 import { apiError } from "../utils/apiError";
@@ -11,7 +12,6 @@ import { getAssetMetadata, formatAmount } from "../types/asset";
 import { lobbyReservationStore } from "../cache/lobbyReservationStore";
 import { decodeCursorInput, encodeKeysetCursor } from "../utils/keysetPagination";
 import { verifyMetadataHash } from "../utils/metadataHash";
-import { getConfiguredNetwork } from "../config/network";
 
 const PaginationSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -37,6 +37,8 @@ function formatEliminationLog(log: {
 
 export function createPoolsRouter(authMiddleware: RequestHandler): Router {
   const router = Router();
+  const arenas = new ArenaRepository();
+  const pools = new PoolService();
 
   const poolsRateLimiter = createRateLimitMiddleware(getPoolsRateLimitConfig());
 
@@ -57,13 +59,8 @@ export function createPoolsRouter(authMiddleware: RequestHandler): Router {
       });
       const { arenaId, stakeAmount, assetCode } = PoolCreateSchema.parse(req.body);
 
-      const network = getConfiguredNetwork();
-      const arena = await prisma.arena.findFirst({
-        where: { id: arenaId, network },
-        where: { id: arenaId },
-        select: { id: true, stakeToken: true },
-      });
-      if (!arena) {
+      const arenaExists = await arenas.exists(arenaId);
+      if (!arenaExists) {
         throw apiError(404, "ARENA_NOT_FOUND", `Arena with ID ${arenaId} not found`);
       }
 
@@ -77,9 +74,7 @@ export function createPoolsRouter(authMiddleware: RequestHandler): Router {
         );
       }
 
-      const pool = await prisma.pool.create({
-        data: { arenaId, stakeAmount },
-      });
+      const pool = await pools.createPool(arenaId, stakeAmount);
 
       // The stake is confirmed, so this player now counts as a real
       // (confirmed) player rather than a reservation holder (#1406). Release
@@ -179,41 +174,13 @@ export function createPoolsRouter(authMiddleware: RequestHandler): Router {
       }
       const { limit, cursor } = PaginationSchema.parse(req.query);
 
-      const pool = await prisma.pool.findUnique({
-        where: { id },
-        select: { arenaId: true },
-      });
+      const arenaId = await pools.findArenaId(id);
 
-      if (!pool) {
+      if (!arenaId) {
         throw apiError(404, "POOL_NOT_FOUND", "Pool not found");
       }
 
-      const decoded = decodeCursorInput(cursor);
-
-      let whereClause: any = { round: { arenaId: pool.arenaId } };
-      let skip: number | undefined = undefined;
-
-      if (decoded.mode === "keyset") {
-        const lastEliminatedAt = new Date(decoded.cursor.sortValues.eliminatedAt as string);
-        const lastId = decoded.cursor.id;
-        whereClause = {
-          round: { arenaId: pool.arenaId },
-          OR: [
-            { eliminatedAt: { lt: lastEliminatedAt } },
-            { eliminatedAt: lastEliminatedAt, id: { lt: lastId } },
-          ],
-        };
-      } else if (decoded.mode === "legacy") {
-        skip = decoded.offset;
-      }
-
-      const logs = await prisma.eliminationLog.findMany({
-        where: whereClause,
-        orderBy: [{ eliminatedAt: "desc" }, { id: "desc" }],
-        take: limit + 1,
-        ...(skip !== undefined ? { skip } : {}),
-        include: { round: { select: { roundNumber: true } } },
-      });
+      const logs = await pools.listEliminations(arenaId, decodeCursorInput(cursor), limit);
 
       const hasMore = logs.length > limit;
       const pageLogs = logs.slice(0, limit);
