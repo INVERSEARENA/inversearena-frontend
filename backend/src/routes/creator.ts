@@ -9,7 +9,7 @@
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
-import { prisma } from "../db/prisma";
+import { withPrisma } from "../services/boundServices";
 import { CreatorService, type CreatorAction } from "../services/creatorService";
 import { apiError } from "../utils/apiError";
 
@@ -37,7 +37,7 @@ const ActionSchema = z.object({
 
 export function createCreatorRouter(authMiddleware: RequestHandler): Router {
   const router = Router();
-  const creatorService = new CreatorService(prisma);
+  const creatorService = withPrisma(CreatorService)();
 
   /**
    * GET /api/creator/arenas

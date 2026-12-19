@@ -2,7 +2,7 @@ import { Router } from "express";
 import { asyncHandler } from "../middleware/validate";
 import type { UsersController } from "../controllers/users.controller";
 import type { Request, RequestHandler } from "express";
-import { prisma } from "../db/prisma";
+import { withPrisma, bindPrisma } from "../services/boundServices";
 import { ActiveStakeLimitsService, MAX_ACTIVE_STAKE_USDC } from "../services/activeStakeLimitsService";
 import {
   PlayerLimitError,
@@ -97,8 +97,8 @@ export function createUsersRouter(
   transactions: TransactionRepository,
 ): Router {
   const router = Router();
-  const stakeService = new ActiveStakeLimitsService(prisma);
-  const aliasService = new AliasService(prisma);
+  const stakeService = withPrisma(ActiveStakeLimitsService)();
+  const aliasService = withPrisma(AliasService)();
 
   // Protected — requires valid JWT
   router.get("/me", authMiddleware, asyncHandler(controller.me));
@@ -377,15 +377,15 @@ export function createUsersRouter(
   // ActiveStakeLimitsService, which has a pre-existing broken metrics
   // import unrelated to this change and blocks any test that imports
   // this file).
-  router.use(createWatchlistRouter(prisma, authMiddleware));
+  router.use(bindPrisma(createWatchlistRouter)(authMiddleware));
 
   // Issue #1489 — wallet-scoped claim and refund inbox. In its own module for
   // the same reason as the watchlist above: routes/claimInbox.ts must stay
   // importable without pulling in services whose metric imports are broken.
-  router.use(createClaimInboxRouter(prisma, authMiddleware, transactions));
+  router.use(bindPrisma(createClaimInboxRouter)(authMiddleware, transactions));
 
   // Issue #1747 — Weekly activity digests for players and hosts.
-  const digestService = new WeeklyDigestService(prisma);
+  const digestService = withPrisma(WeeklyDigestService)();
   router.get(
     "/me/digest/weekly",
     authMiddleware,
