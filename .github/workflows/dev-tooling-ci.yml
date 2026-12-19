@@ -4,11 +4,14 @@ on:
   push:
     branches: ["main"]
     paths:
+      - "*"
       - ".devcontainer/**"
       - ".node-version"
       - "rust-toolchain.toml"
       - ".pre-commit-config.yaml"
       - "scripts/check-fast.sh"
+      - "scripts/check-repo-hygiene.mjs"
+      - "scripts/repo-hygiene-allowlist.json"
       - "scripts/toolchain-config.test.mjs"
       - "scripts/dev-stack.sh"
       - "Makefile"
@@ -20,11 +23,14 @@ on:
   pull_request:
     branches: ["main"]
     paths:
+      - "*"
       - ".devcontainer/**"
       - ".node-version"
       - "rust-toolchain.toml"
       - ".pre-commit-config.yaml"
       - "scripts/check-fast.sh"
+      - "scripts/check-repo-hygiene.mjs"
+      - "scripts/repo-hygiene-allowlist.json"
       - "scripts/toolchain-config.test.mjs"
       - "scripts/dev-stack.sh"
       - "Makefile"
@@ -45,6 +51,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20.20.2"
+      - name: Repository hygiene
+        run: node scripts/check-repo-hygiene.mjs
       - name: Toolchain config tests
         run: node --test scripts/toolchain-config.test.mjs
       - name: Shell syntax

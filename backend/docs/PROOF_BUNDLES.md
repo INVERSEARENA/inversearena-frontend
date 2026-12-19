@@ -96,6 +96,15 @@ interface DisputeEvidence {
 - Generates bundle + all player evidence
 - Stores with content-addressed hashes
 
+## Coexisting proof services
+
+Two proof-service families exist in `backend/src/services` and are both used:
+
+- `AsyncProofBundleService` and `AsyncProofEvidenceService` generate artifacts asynchronously in the proof worker and reuse the content-addressed Redis cache (30-day TTL).
+- `RoundProofBundleService` and `DisputeEvidenceService` assemble proof bundles and dispute evidence in real time for requests that need fresh data.
+
+Use the async cached services for settled rounds and the real-time services when immediate generation is required. The two families were kept separate during the #1775 and #1517 merge so both behaviors remain available.
+
 ## Usage
 
 ### Trigger Proof Generation
