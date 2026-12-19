@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
-import { NonceModel } from "../db/models/nonce.model";
-import { RefreshTokenModel } from "../db/models/refreshToken.model";
-import { TransactionIntentModel } from "../db/models/transactionIntent.model";
+import { NonceModel } from "../repositories/mongoModels";
+import { RefreshTokenModel } from "../repositories/mongoModels";
+import { TransactionIntentModel } from "../repositories/mongoModels";
 import {
   getRetentionConfig,
   type RetentionConfig,

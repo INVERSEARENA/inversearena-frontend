@@ -873,3 +873,11 @@ model FeeSponsorshipAudit {
   @@index([winnerId, transactionType, transactionId])
   @@map("fee_sponsorship_audit")
 }
+
+model WeeklyDigestCheckpoint {
+  weekStart  String   @id @map("week_start")
+  lastUserId String?  @map("last_user_id")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@map("weekly_digest_checkpoints")
+}

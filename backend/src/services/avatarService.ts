@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { env } from "../config/env";
-import { UserModel, type UserAvatar } from "../db/models/user.model";
-import { AuditLogModel } from "../db/models/auditLog.model";
+import { UserModel, type UserAvatar } from "../repositories/mongoModels";
+import { AuditLogModel } from "../repositories/mongoModels";
 import { apiError } from "../utils/apiError";
 
 export const AVATAR_MAX_BYTES = 2 * 1024 * 1024;

@@ -47,12 +47,40 @@ function collectParticipants(rounds: Round[]): Map<string, ParticipantStake> {
   return participants;
 }
 
+const ONCHAIN_CONCURRENCY = 5;
+const ONCHAIN_BUDGET_MS = 2000;
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  async function run(): Promise<void> {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await worker(items[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => run()));
+  return results;
+}
+
 export class CancellationRecoveryService {
+  private cache = new Map<string, ParticipantRecovery[]>();
+
   constructor(
     private prisma: PrismaClient,
     private readonly arenaReader: Pick<ArenaReader, "readGameState" | "readPlayerStatus"> =
       getChainReaders().arena,
   ) {}
+
+  invalidateUser(userId: string): void {
+    for (const key of this.cache.keys()) {
+      if (key.startsWith(`${userId}:`)) this.cache.delete(key);
+    }
+  }
 
   async getArenaRecovery(arenaId: string): Promise<ArenaCancellationRecovery | null> {
     const arena = await this.prisma.arena.findFirst({ where: { id: arenaId, network: getConfiguredNetwork() },
@@ -75,20 +103,50 @@ export class CancellationRecoveryService {
   }
 
   async getUserRecoveryStatus(userId: string): Promise<ParticipantRecovery[]> {
-    const [arenas, user] = await Promise.all([
-      this.prisma.arena.findMany({ include: { rounds: { orderBy: { roundNumber: "asc" } } } }),
-      this.prisma.user.findUnique({ where: { id: userId }, select: { walletAddress: true } }),
-    ]);
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { walletAddress: true },
+    });
     if (!user?.walletAddress) return [];
 
-    const results: ParticipantRecovery[] = [];
-    for (const arena of arenas) {
-      const participant = collectParticipants(arena.rounds).get(userId);
-      if (!participant) continue;
-      const state = await this.arenaReader.readGameState(arena.id);
-      if (!isVerifiedRead(state) || state.value !== "Cancelled") continue;
-      results.push(await this.toRecovery(arena, participant, user.walletAddress));
-    }
+    const ledgerKey = `${userId}:${getConfiguredNetwork()}`;
+    const cached = this.cache.get(ledgerKey);
+    if (cached) return cached;
+
+    const arenas = await this.prisma.arena.findMany({
+      where: {
+        network: getConfiguredNetwork(),
+        OR: [{ status: "CANCELLED" }, { rounds: { some: { state: "CANCELLED" } } }],
+      },
+      include: { rounds: { orderBy: { roundNumber: "asc" } } },
+    });
+
+    const participating = arenas.filter((arena) => collectParticipants(arena.rounds).has(userId));
+    const deadline = Date.now() + ONCHAIN_BUDGET_MS;
+
+    const results = (
+      await mapWithConcurrency(participating, ONCHAIN_CONCURRENCY, async (arena) => {
+        const participant = collectParticipants(arena.rounds).get(userId);
+        if (!participant) return null;
+        if (Date.now() > deadline) {
+          return {
+            userId,
+            walletAddress: user.walletAddress,
+            arenaId: arena.id,
+            arenaName: `Arena ${arena.id.slice(0, 8)}`,
+            totalStaked: participant.totalStaked,
+            recoveryStatus: "failed" as const,
+            refundAmount: participant.totalStaked,
+            failureReason: "On-chain verification budget exceeded; retry later.",
+          };
+        }
+        const state = await this.arenaReader.readGameState(arena.id);
+        if (!isVerifiedRead(state) || state.value !== "Cancelled") return null;
+        return this.toRecovery(arena, participant, user.walletAddress);
+      })
+    ).filter((row): row is ParticipantRecovery => row !== null);
+
+    this.cache.set(ledgerKey, results);
     return results;
   }
 
