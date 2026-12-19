@@ -25,7 +25,8 @@ import {
 } from "./services/vaultSolvencyReader";
 import { createJackpotFundingAdapterFromEnv } from "./services/jackpotFundingAdapter";
 import { createJackpotPayoutSubmitter } from "./services/jackpotPayoutSubmitter";
-import { jackpotService } from "./services/jackpotService";
+import { getContainer } from "./container";
+const { jackpotService } = getContainer();
 import { AdminService } from "./services/adminService";
 import { AuthService } from "./services/authService";
 import { RoundService } from "./services/roundService";

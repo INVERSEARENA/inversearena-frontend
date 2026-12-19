@@ -9,8 +9,7 @@
  */
 
 import type { PrismaClient } from "@prisma/client";
-import { prisma as defaultPrisma } from "../db/prisma";
-import { UserModel } from "../db/models/user.model";
+import { UserModel } from "../repositories/mongoModels";
 
 export interface ProfileSummary {
   id: string;

@@ -133,7 +133,7 @@ export class ArenaController {
     const id = req.params.id!;
     const limit = req.query.limit ? Number(req.query.limit) : 500;
     const cursor = typeof req.query.cursor === "string" ? req.query.cursor : undefined;
-    const result = await this.arenaYieldService.getYieldHistory(id, limit, cursor);
+    const result = await this.arenaYieldService.getYieldSeries(String(id), { limit, cursor });
     res.json(result);
   }
 

@@ -161,3 +161,22 @@ jobs:
         with:
           node-version: "20.20.2"
       - run: node --test scripts/pr-triage/*.test.mjs
+
+  conventional-pr-title:
+    name: Conventional PR Title
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+    steps:
+      - name: Validate conventional commit PR title and scope
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          node -e '
+            const title = process.env.PR_TITLE || "";
+            const re = /^(feat|fix|perf|refactor|docs|test|chore|ci|build|revert)(\((frontend|backend|contracts\/[a-z0-9-]+|ops-cli|rate-limit|ci|docs|deps)\))?!?: .{3,}/;
+            if (!re.test(title)) {
+              console.error("Invalid PR title:", title);
+              console.error("Expected: <type>(<scope>): <description> with allowed scopes: frontend, backend, contracts/<name>, ops-cli, rate-limit, ci, docs, deps");
+              process.exit(1);
+            }
+          '

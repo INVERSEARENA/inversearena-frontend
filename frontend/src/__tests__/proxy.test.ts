@@ -136,3 +136,22 @@ describe("proxy() CSP hardening — #1451 additions", () => {
     expect(manifestSrc).toContain("'self'");
   });
 });
+
+describe("proxy() CSP for WalletConnect (#1972)", () => {
+  afterEach(() => {
+    delete process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID;
+  });
+
+  it("leaves WalletConnect hosts out when mobile wallets are not configured", () => {
+    const { csp } = run();
+    expect(csp).not.toContain("walletconnect");
+    expect(csp).not.toContain("frame-src");
+  });
+
+  it("allows the relay and verify frame when a project id is set", () => {
+    process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID = "abc123";
+    const { csp } = run();
+    expect(csp).toMatch(/connect-src [^;]*wss:\/\/relay\.walletconnect\.com/);
+    expect(csp).toMatch(/frame-src [^;]*https:\/\/verify\.walletconnect\.com/);
+  });
+});

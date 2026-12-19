@@ -4,7 +4,7 @@ import type { AdminService } from "../services/adminService";
 import type { PaymentService } from "../services/paymentService";
 import type { MaintenanceService } from "../services/maintenanceService";
 import type { TransactionRepository } from "../repositories/transactionRepository";
-import { AuditLogModel } from "../db/models/auditLog.model";
+import { AuditLogModel } from "../repositories/mongoModels";
 import { maintenanceWindowsScheduledTotal } from "../utils/metrics";
 
 const RequestTokenSchema = z.object({

@@ -33,6 +33,25 @@ function getNetworkConnectSources(): string[] {
   return [horizonOrigin, sorobanOrigin];
 }
 
+// #1972: WalletConnect relay, verify frame and wallet registry, needed only
+// when mobile wallets are enabled.
+function getWalletConnectSources(): { connect: string[]; frame: string[]; img: string[] } {
+  if (!process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID?.trim()) {
+    return { connect: [], frame: [], img: [] };
+  }
+  return {
+    connect: [
+      "wss://relay.walletconnect.com",
+      "wss://relay.walletconnect.org",
+      "https://*.walletconnect.com",
+      "https://*.walletconnect.org",
+      "https://*.reown.com",
+    ],
+    frame: ["https://verify.walletconnect.com", "https://verify.walletconnect.org", "https://secure.walletconnect.org"],
+    img: ["https://*.walletconnect.com", "https://*.walletconnect.org", "https://stellar.creit.tech"],
+  };
+}
+
 function getAllowedOrigins(): string[] {
   let configuredOrigins: string[];
   try {
@@ -59,6 +78,7 @@ function getAllowedOrigins(): string[] {
 
 function buildCsp(allowedOrigins: string[], nonce: string) {
   const isDev = process.env.NODE_ENV !== "production";
+  const walletConnect = getWalletConnectSources();
 
   const connectSrc = Array.from(
     new Set([
@@ -66,6 +86,7 @@ function buildCsp(allowedOrigins: string[], nonce: string) {
       ...allowedOrigins,
       ...getNetworkConnectSources(),
       "https://api.coingecko.com",
+      ...walletConnect.connect,
     ])
   );
 
@@ -103,6 +124,7 @@ function buildCsp(allowedOrigins: string[], nonce: string) {
     "https://assets.coingecko.com",
     "https://stellar.org",
     "https://www.stellar.org",
+    ...walletConnect.img,
   ];
 
   const policies = [
@@ -124,6 +146,10 @@ function buildCsp(allowedOrigins: string[], nonce: string) {
     // prevent a cross-origin manifest from altering the installed PWA identity.
     "manifest-src 'self'",
   ];
+
+  if (walletConnect.frame.length > 0) {
+    policies.push(`frame-src ${walletConnect.frame.join(" ")}`);
+  }
 
   if (!isDev) {
     policies.push("upgrade-insecure-requests");

@@ -22,7 +22,7 @@
 
 import { createHash, randomBytes } from "crypto";
 import type { Request, Response, NextFunction, RequestHandler } from "express";
-import { ApiKeyModel, type ApiKeyDocument } from "../db/models/apiKey.model";
+import { ApiKeyModel, type ApiKeyDocument } from "../repositories/mongoModels";
 import { apiError } from "../utils/apiError";
 import { redis } from "../cache/redisClient";
 import { logger } from "../utils/logger";

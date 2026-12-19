@@ -81,10 +81,20 @@ export function createCancellationRefundClaimSource(
       take: 50,
     });
 
+    const budgetMsRaw = Number(process.env.CLAIM_INBOX_VERIFY_BUDGET_MS ?? 1500);
+    const budgetMs = Number.isFinite(budgetMsRaw) && budgetMsRaw > 0 ? budgetMsRaw : 1500;
+    const arenaIds = rows.map((row) => row.arenaId);
+    const recoveries =
+      typeof cancellation.getArenaRecoveries === "function"
+        ? await cancellation.getArenaRecoveries(arenaIds, { budgetMs })
+        : (
+            await Promise.all(
+              arenaIds.map((arenaId) => cancellation.getArenaRecovery(arenaId)),
+            )
+          ).filter((r): r is NonNullable<typeof r> => r !== null);
+
     const candidates: ClaimInboxRefundCandidate[] = [];
-    for (const row of rows) {
-      const recovery = await cancellation.getArenaRecovery(row.arenaId);
-      if (!recovery) continue;
+    for (const recovery of recoveries) {
       for (const participant of recovery.participants) {
         if (participant.walletAddress !== walletAddress) continue;
         candidates.push({

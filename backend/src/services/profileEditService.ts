@@ -1,8 +1,8 @@
-import { UserModel, type ProfileNameHistoryEntry } from "../db/models/user.model";
+import { UserModel, type ProfileNameHistoryEntry } from "../repositories/mongoModels";
 import { apiError } from "../utils/apiError";
 import { logger } from "../utils/logger";
-import { AuditLogModel } from "../db/models/auditLog.model";
-import { ProfileNameClaimModel } from "../db/models/profileNameClaim.model";
+import { AuditLogModel } from "../repositories/mongoModels";
+import { ProfileNameClaimModel } from "../repositories/mongoModels";
 import { isModeratedTextBlocked, moderationKey, normalizeModeratedText } from "./textModeration";
 
 export const PROFILE_DISPLAY_NAME_MIN = 3;
