@@ -1,8 +1,8 @@
 /**
  * Service methods that replaced direct Prisma access in route modules (#1976).
  */
-const sharedClient = { shared: true };
-jest.mock("../../src/db/prisma", () => ({ prisma: sharedClient }));
+const mockSharedClient = { shared: true };
+jest.mock("../../src/db/prisma", () => ({ prisma: mockSharedClient }));
 jest.mock("../../src/config/network", () => ({ getConfiguredNetwork: () => "TEST_NETWORK" }));
 
 import type { PrismaClient } from "@prisma/client";
@@ -129,12 +129,12 @@ describe("boundServices", () => {
       constructor(readonly client: unknown, readonly extra: number) {}
     }
     const probe = withPrisma(Probe as never as new (client: PrismaClient, extra: number) => Probe)(7);
-    expect(probe.client).toBe(sharedClient);
+    expect(probe.client).toBe(mockSharedClient);
     expect(probe.extra).toBe(7);
   });
 
   it("binds the shared client as the first argument of a factory", () => {
     const make = bindPrisma((client: PrismaClient, name: string) => ({ client, name }));
-    expect(make("router")).toEqual({ client: sharedClient, name: "router" });
+    expect(make("router")).toEqual({ client: mockSharedClient, name: "router" });
   });
 });
