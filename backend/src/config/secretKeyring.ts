@@ -1,4 +1,4 @@
-import { createHash } from "crypto";
+import { createHash, hkdfSync } from "crypto";
 import { logger } from "../utils/logger";
 import { secretKeyVerificationsTotal } from "../utils/metrics";
 import { processEnv } from "./env";
@@ -25,7 +25,8 @@ import { processEnv } from "./env";
  * secret, so it is stable across restarts and replicas without coordination.
  */
 
-export type SecretPurpose = "jwt" | "webhook";
+export type SecretPurpose = "jwt" | "jwt_access" | "jwt_refresh" | "jwt_server_time" | "webhook";
+export type JwtSecretPurpose = "jwt_access" | "jwt_refresh" | "jwt_server_time";
 export type KeySlot = "current" | "previous";
 
 export interface SigningKey {
@@ -60,11 +61,22 @@ type Env = Record<string, string | undefined>;
 
 export const ENV_PREFIX: Record<SecretPurpose, string> = {
   jwt: "JWT_SECRET",
+  jwt_access: "JWT_ACCESS_SECRET",
+  jwt_refresh: "JWT_REFRESH_SECRET",
+  jwt_server_time: "JWT_SERVER_TIME_SECRET",
   webhook: "ORACLE_WEBHOOK_SECRET",
 };
 
 /** Minimum secret length enforced for each purpose. */
-export const MIN_SECRET_LENGTH: Record<SecretPurpose, number> = { jwt: 32, webhook: 16 };
+export const MIN_SECRET_LENGTH: Record<SecretPurpose, number> = {
+  jwt: 32,
+  jwt_access: 32,
+  jwt_refresh: 32,
+  jwt_server_time: 32,
+  webhook: 16,
+};
+
+const ALL_PURPOSES: readonly SecretPurpose[] = ["jwt", "jwt_access", "jwt_refresh", "jwt_server_time", "webhook"];
 
 /** Longest overlap window we allow; a longer one is a forgotten rotation. */
 export const MAX_OVERLAP_MS = 30 * 24 * 60 * 60 * 1000;
@@ -101,7 +113,7 @@ export function checkRotationReadiness(purpose: SecretPurpose, env: Env = proces
     if (previous) errors.push(`${prefix}_PREVIOUS is set but ${prefix} is not`);
   } else if (current.length < min) {
     // Webhook secrets predate this check; keep them bootable but visible.
-    (purpose === "jwt" ? errors : warnings).push(`${prefix} must be at least ${min} characters`);
+    (purpose === "webhook" ? warnings : errors).push(`${prefix} must be at least ${min} characters`);
   }
 
   for (const [name, kid] of [[`${prefix}_KID`, read(env, `${prefix}_KID`)], [`${prefix}_PREVIOUS_KID`, read(env, `${prefix}_PREVIOUS_KID`)]] as const) {
@@ -213,8 +225,55 @@ function envSignature(purpose: SecretPurpose): string {
  * change (tests and hot-reloaded config see new values without a restart).
  */
 export function getKeyring(purpose: SecretPurpose): SecretKeyring | null {
-  const signature = `${envSignature("jwt")}\u0001${envSignature("webhook")}`;
+  const signature = ALL_PURPOSES.map((p) => envSignature(p)).join("\u0001");
   if (!cache || cache.env !== signature) cache = { env: signature, keyrings: {} };
   if (!(purpose in cache.keyrings)) cache.keyrings[purpose] = loadKeyring(purpose);
   return cache.keyrings[purpose] ?? null;
+}
+
+/**
+ * Derive a purpose-scoped 256-bit subkey via HKDF-SHA256 from a master secret.
+ * Guarantees cryptographic domain separation between token purposes even when
+ * operators configure only the root `JWT_SECRET`.
+ */
+export function deriveSubkeySecret(masterSecret: string, purpose: JwtSecretPurpose): string {
+  const info = Buffer.from(`inversearena:jwt:${purpose}`, "utf8");
+  return Buffer.from(hkdfSync("sha256", Buffer.from(masterSecret, "utf8"), Buffer.alloc(0), info, 32)).toString("hex");
+}
+
+/**
+ * Derive a purpose-specific keyring from the master `jwt` keyring, preserving
+ * both `current` and `previous` key ids and overlap expiry windows.
+ */
+export function derivePurposeKeyring(master: SecretKeyring, purpose: JwtSecretPurpose): SecretKeyring {
+  const derived: SecretKeyring = {
+    purpose,
+    current: {
+      kid: master.current.kid,
+      secret: deriveSubkeySecret(master.current.secret, purpose),
+      slot: "current",
+    },
+  };
+  if (master.previous) {
+    derived.previous = {
+      kid: master.previous.kid,
+      secret: deriveSubkeySecret(master.previous.secret, purpose),
+      slot: "previous",
+      ...(master.previous.expiresAt !== undefined ? { expiresAt: master.previous.expiresAt } : {}),
+    };
+  }
+  return derived;
+}
+
+/**
+ * Return the dedicated keyring for `purpose` if configured via its own env var
+ * (`JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_SERVER_TIME_SECRET`), or
+ * fall back to an HKDF-SHA256 subkey keyring derived from `JWT_SECRET`.
+ */
+export function getPurposeKeyring(purpose: JwtSecretPurpose): SecretKeyring | null {
+  const dedicated = getKeyring(purpose);
+  if (dedicated) return dedicated;
+  const master = getKeyring("jwt");
+  if (!master) return null;
+  return derivePurposeKeyring(master, purpose);
 }
