@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "modules": {
+    "src/middleware/auth.ts": { "minimum_score": 80 },
+    "src/services/payoutBatchPlanner.ts": { "minimum_score": 80 },
+    "src/services/participantEligibilityService.ts": { "minimum_score": 80 },
+    "src/services/feeSponsorshipService.ts": { "minimum_score": 75 },
+    "src/services/transactionStateMachine.ts": { "minimum_score": 85 }
+  }
+}

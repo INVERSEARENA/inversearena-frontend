@@ -135,3 +135,32 @@ jobs:
           PAYOUT_CONTRACT_ID: CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
           PAYOUT_SOURCE_ACCOUNT: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         run: pnpm run test:ci:integration
+
+  mutation-test:
+    name: Backend Mutation Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name == 'schedule' || github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run Stryker mutation testing
+        working-directory: backend
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            npx stryker run --incremental=false
+          else
+            npx stryker run --incremental=true
+          fi
+      - name: Upload surviving mutants report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-mutation-report
+          path: backend/reports/mutation/
+          if-no-files-found: ignore
