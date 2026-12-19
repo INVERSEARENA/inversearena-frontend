@@ -17,7 +17,7 @@ import { apiError } from "../utils/apiError";
 import { z } from "zod";
 
 import {
-  getPublicUserProfile,
+  lookupPublicUserProfile,
   getUserPrivacySettings,
   updateUserPrivacySettings,
   ProfileNotFoundError,
@@ -307,7 +307,7 @@ export function createUsersRouter(
       const target = req.params.aliasOrAddress?.trim();
       if (!target) throw apiError(400, "INVALID_TARGET", "Alias or wallet address is required");
       try {
-        const profile = await getPublicUserProfile(prisma, target);
+        const profile = await lookupPublicUserProfile(target);
         res.json(profile);
       } catch (err) {
         if (err instanceof ProfileNotFoundError) {

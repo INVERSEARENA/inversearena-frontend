@@ -156,11 +156,7 @@ export function createArenaMessagesRouter(
       }
 
       // Check if user is host or admin - for now just check if message is theirs
-      const message = await (require("../db/prisma")).prisma.arenaMessage.findUnique({
-        where: { id: messageId },
-      });
-
-      if (message?.userId !== userId) {
+      if ((await service.getMessageAuthor(messageId)) !== userId) {
         return apiError(res, 403, "Forbidden");
       }
 

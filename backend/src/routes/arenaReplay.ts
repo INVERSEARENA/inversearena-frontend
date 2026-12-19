@@ -7,7 +7,6 @@
 import { Router } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
-import { prisma } from "../db/prisma";
 import { ArenaReplayService } from "../services/arenaReplayService";
 import { apiError } from "../utils/apiError";
 
@@ -20,7 +19,7 @@ const ReplayQuerySchema = z.object({
 
 export function createArenaReplayRouter(authMiddleware: any): Router {
   const router = Router();
-  const replayService = new ArenaReplayService(prisma);
+  const replayService = new ArenaReplayService();
 
   /**
    * GET /api/arenas/:id/replay
@@ -39,8 +38,7 @@ export function createArenaReplayRouter(authMiddleware: any): Router {
       const query = ReplayQuerySchema.parse(req.query);
 
       // Verify arena exists
-      const arena = await prisma.arena.findUnique({ where: { id } });
-      if (!arena) {
+      if (!(await replayService.arenaExists(id))) {
         throw apiError(404, "ARENA_NOT_FOUND", `Arena with ID ${id} not found`);
       }
 

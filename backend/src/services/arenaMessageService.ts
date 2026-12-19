@@ -144,6 +144,15 @@ export class ArenaMessageService {
     });
   }
 
+  /** The author of a message, or null when it does not exist. */
+  async getMessageAuthor(messageId: string): Promise<string | null> {
+    const message = await prisma.arenaMessage.findUnique({
+      where: { id: messageId },
+      select: { userId: true },
+    });
+    return message?.userId ?? null;
+  }
+
   async muteMessage(messageId: string): Promise<ArenaMessage> {
     return prisma.arenaMessage.update({
       where: { id: messageId },

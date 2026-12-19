@@ -5,7 +5,8 @@
  * Ensures round and payout notices honor per-channel opt-in and deduplicate delivery.
  */
 
-import { PrismaClient, type NotificationPreference } from "@prisma/client";
+import type { PrismaClient, NotificationPreference } from "@prisma/client";
+import { prisma as defaultPrisma } from "../db/prisma";
 
 export type NotificationPreferenceType = "round" | "payout" | "elimination" | "rematch" | "digest";
 
@@ -73,7 +74,7 @@ export interface DeliveryRecord {
 }
 
 export class NotificationPreferencesService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(private prisma: PrismaClient = defaultPrisma) {}
 
   /**
    * Get user's notification preferences.
