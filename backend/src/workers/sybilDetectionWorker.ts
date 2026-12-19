@@ -55,6 +55,7 @@ export interface SybilFlag {
   signals: SybilSignal[];
   riskScore: number;
   flaggedAt: Date;
+  counterparties?: string[];
   reviewedAt?: Date;
   reviewDecision?: "confirmed" | "dismissed";
 }
@@ -88,31 +89,35 @@ export function isHostFunded(
  * Returns the common ancestor funder within `maxHops`, or null if none found.
  * Both wallets must share the same ancestor for the signal to fire.
  */
+export function computeAncestors(
+  wallet: string,
+  fundingEdges: Map<string, string[]>,
+  maxHops = FUNDING_HOPS
+): Set<string> {
+  const visited = new Set<string>();
+  const queue: Array<{ addr: string; depth: number }> = [{ addr: wallet, depth: 0 }];
+  while (queue.length > 0) {
+    const { addr, depth } = queue.shift()!;
+    if (depth >= maxHops) continue;
+    for (const funder of fundingEdges.get(addr) ?? []) {
+      if (FUNDING_ALLOWLIST.has(funder)) continue;
+      if (!visited.has(funder)) {
+        visited.add(funder);
+        queue.push({ addr: funder, depth: depth + 1 });
+      }
+    }
+  }
+  return visited;
+}
+
 export function findCommonFunder(
   walletA: string,
   walletB: string,
   fundingEdges: Map<string, string[]>,
   maxHops = FUNDING_HOPS
 ): string | null {
-  function ancestors(wallet: string): Set<string> {
-    const visited = new Set<string>();
-    const queue: Array<{ addr: string; depth: number }> = [{ addr: wallet, depth: 0 }];
-    while (queue.length > 0) {
-      const { addr, depth } = queue.shift()!;
-      if (depth >= maxHops) continue;
-      for (const funder of fundingEdges.get(addr) ?? []) {
-        if (FUNDING_ALLOWLIST.has(funder)) continue;
-        if (!visited.has(funder)) {
-          visited.add(funder);
-          queue.push({ addr: funder, depth: depth + 1 });
-        }
-      }
-    }
-    return visited;
-  }
-
-  const ancestorsA = ancestors(walletA);
-  const ancestorsB = ancestors(walletB);
+  const ancestorsA = computeAncestors(walletA, fundingEdges, maxHops);
+  const ancestorsB = computeAncestors(walletB, fundingEdges, maxHops);
   for (const a of ancestorsA) {
     if (ancestorsB.has(a)) return a;
   }
@@ -155,40 +160,62 @@ export class SybilDetectionWorker {
     cooccurrenceCounts: Map<string, number>
   ): Promise<SybilFlag[]> {
     const flags: SybilFlag[] = [];
+    const ancestorCache = new Map<string, Set<string>>();
+    const funderIndex = new Map<string, Set<string>>();
 
-    for (let i = 0; i < participants.length; i++) {
-      const p = participants[i];
+    for (const participant of participants) {
+      const ancestors = computeAncestors(participant.walletAddress, fundingEdges);
+      ancestorCache.set(participant.walletAddress, ancestors);
+      for (const funder of ancestors) {
+        const wallets = funderIndex.get(funder) ?? new Set<string>();
+        wallets.add(participant.walletAddress);
+        funderIndex.set(funder, wallets);
+      }
+    }
+
+    const synced = new Map<string, Set<string>>();
+    const sorted = [...participants].sort((a, b) => a.commitTimestampMs - b.commitTimestampMs);
+    for (let i = 0; i < sorted.length; i++) {
+      const current = sorted[i];
+      for (let j = i + 1; j < sorted.length; j++) {
+        const other = sorted[j];
+        if (other.commitTimestampMs - current.commitTimestampMs > TIMING_WINDOW_MS) break;
+        const a = synced.get(current.walletAddress) ?? new Set<string>();
+        const b = synced.get(other.walletAddress) ?? new Set<string>();
+        a.add(other.walletAddress);
+        b.add(current.walletAddress);
+        synced.set(current.walletAddress, a);
+        synced.set(other.walletAddress, b);
+      }
+    }
+
+    for (const p of participants) {
       if (!p) continue;
       const signals: SybilSignal[] = [];
+      const counterparties = new Set<string>();
 
-      // Host-funded check
       if (isHostFunded(p.walletAddress, p.hostAddress, fundingEdges)) {
         signals.push("host_funded_participant");
       }
 
-      // Co-occurrence check
-      const coKey = `${p.walletAddress}`;
-      const coCount = cooccurrenceCounts.get(coKey) ?? 0;
+      const coCount = cooccurrenceCounts.get(p.walletAddress) ?? 0;
       if (coCount >= COOCCURRENCE_MIN) {
         signals.push("high_cooccurrence");
       }
 
-      // Pairwise signals against other participants
-      for (let j = i + 1; j < participants.length; j++) {
-        const q = participants[j];
-        if (!q) continue;
-
-        // Common funder
-        if (findCommonFunder(p.walletAddress, q.walletAddress, fundingEdges)) {
-          if (!signals.includes("common_funder")) signals.push("common_funder");
-        }
-
-        // Synchronized commits
-        if (haveSynchronizedCommits(p, q)) {
-          if (!signals.includes("synchronized_commits")) {
-            signals.push("synchronized_commits");
+      const ancestors = ancestorCache.get(p.walletAddress) ?? new Set<string>();
+      for (const funder of ancestors) {
+        for (const wallet of funderIndex.get(funder) ?? []) {
+          if (wallet !== p.walletAddress) {
+            counterparties.add(wallet);
+            if (!signals.includes("common_funder")) signals.push("common_funder");
           }
         }
+      }
+
+      for (const wallet of synced.get(p.walletAddress) ?? []) {
+        counterparties.add(wallet);
+        if (!signals.includes("synchronized_commits")) signals.push("synchronized_commits");
       }
 
       const riskScore = computeRiskScore(signals);
@@ -199,6 +226,7 @@ export class SybilDetectionWorker {
           signals,
           riskScore,
           flaggedAt: new Date(),
+          counterparties: [...counterparties],
         });
         logger.warn(
           { wallet: p.walletAddress, arena: p.arenaId, signals, riskScore },

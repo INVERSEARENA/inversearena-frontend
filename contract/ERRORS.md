@@ -124,6 +124,10 @@ A transaction invokes one contract, which may call others (the arena calls the f
 | 26 | `IntegrationNotApproved` | The entry is not approved, so it cannot be reactivated (#1688). |
 | 27 | `MigrationPending` | — |
 | 28 | `ChallengesDisabled` | No neutral host is configured to run 1v1 challenges (#1925). |
+| 29 | `InvalidBondConfig` | Bond tiers out of order, a zero tier, more than 10 tiers, an unbonding delay over 90 days, or a bond token change while bonds are held (#1971). |
+| 30 | `BondsDisabled` | No bond token is configured yet (#1971). |
+| 31 | `BondInUse` | Unbonding would drop the creator below the tier their active pools need (#1971). |
+| 32 | `BondLocked` | The unbonding delay has not passed yet (#1971). |
 
 ### `fee_router` — `FeeRouterError`
 

@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 import { getAssetMetadata } from "../types/asset";
 import { getConfiguredNetwork } from "../config/network";
 
@@ -16,6 +16,10 @@ import { getConfiguredNetwork } from "../config/network";
  * `assetDecimals` fractional digits. `rateBps` is the round's applied yield
  * rate in basis points, derived from the stored `oracleYield` percent
  * (`percent * 100`); it is `null` when the round recorded no rate.
+ *
+ * Points are materialized into `round_yield_points` when a round resolves
+ * (#1978), so a page request is one keyset read instead of a scan of every
+ * round. `scripts/backfill-round-yield-points.ts` fills existing arenas.
  */
 
 export interface YieldPoint {
@@ -42,20 +46,21 @@ export interface YieldSeries {
 }
 
 interface DecodedCursor {
-  offset: number;
+  afterRound: number;
 }
 
-function encodeCursor(offset: number): string {
-  return Buffer.from(JSON.stringify({ offset } as DecodedCursor)).toString("base64url");
+function encodeCursor(afterRound: number): string {
+  return Buffer.from(JSON.stringify({ afterRound } as DecodedCursor)).toString("base64url");
 }
 
+/** The last round number already returned; 0 starts from the beginning. */
 function decodeCursor(cursor: string): number {
   try {
     const payload = JSON.parse(
       Buffer.from(cursor, "base64url").toString("utf-8"),
     ) as DecodedCursor;
-    if (typeof payload.offset !== "number" || payload.offset < 0) return 0;
-    return payload.offset;
+    if (!Number.isInteger(payload.afterRound) || payload.afterRound < 0) return 0;
+    return payload.afterRound;
   } catch {
     return 0;
   }
@@ -118,71 +123,185 @@ function parseYieldAtomic(value: unknown, decimals: number): bigint {
   return 0n;
 }
 
+const SERIES_STATES = ["RESOLVED", "SETTLED"];
+
+/** A resolved/settled round as the yield computation needs it. */
+export interface YieldRound {
+  roundNumber: number;
+  metadata: unknown;
+}
+
+export interface ComputedYieldPoint {
+  roundNumber: number;
+  rateBps: string | null;
+  accruedAtomic: bigint;
+  cumulativeAtomic: bigint;
+}
+
+/**
+ * Accrued and running yield per round, in round order. `startingCumulative`
+ * is the cumulative total through the round before `rounds[0]`.
+ */
+export function computeYieldPoints(
+  rounds: YieldRound[],
+  assetDecimals: number,
+  startingCumulative = 0n,
+): ComputedYieldPoint[] {
+  let running = startingCumulative;
+  return rounds.map((round) => {
+    const roundMetadata = (round.metadata as Record<string, unknown>) ?? {};
+    const oracleYield =
+      typeof roundMetadata.oracleYield === "number" ? roundMetadata.oracleYield : null;
+    const resolution = roundMetadata.resolution as
+      | { payouts?: Array<{ yieldAmount?: unknown }> }
+      | undefined;
+    const payouts = Array.isArray(resolution?.payouts) ? resolution!.payouts! : [];
+    const accruedAtomic = payouts.reduce(
+      (sum, payout) => sum + parseYieldAtomic(payout?.yieldAmount, assetDecimals),
+      0n,
+    );
+    running += accruedAtomic;
+    return {
+      roundNumber: round.roundNumber,
+      rateBps: oracleYield === null ? null : String(Math.round(oracleYield * 100)),
+      accruedAtomic,
+      cumulativeAtomic: running,
+    };
+  });
+}
+
+function stakeTokenOf(arenaMetadata: unknown): string {
+  const metadata = (arenaMetadata as Record<string, unknown>) ?? {};
+  return typeof metadata.stakeToken === "string" && metadata.stakeToken.length > 0
+    ? metadata.stakeToken
+    : "XLM";
+}
+
+function decimalToBigInt(value: { toFixed(dp: number): string } | string | bigint): bigint {
+  if (typeof value === "bigint") return value;
+  return BigInt(typeof value === "string" ? value : value.toFixed(0));
+}
+
+type YieldPrisma = Pick<PrismaClient, "arena" | "round" | "roundYieldPoint" | "$transaction">;
+
+/**
+ * Writes `round_yield_points` (#1978). Called when a round resolves, and by
+ * the backfill script. Recomputing from `fromRound` onward makes it
+ * idempotent on replay and keeps later cumulative totals right when an
+ * earlier round is re-resolved after a dispute.
+ */
+export class RoundYieldMaterializer {
+  constructor(private prisma: YieldPrisma) {}
+
+  async materializeFrom(arenaId: string, fromRound = 1): Promise<number> {
+    const arena = await this.prisma.arena.findUnique({
+      where: { id: arenaId },
+      select: { metadata: true },
+    });
+    if (!arena) return 0;
+    const assetDecimals = getAssetMetadata(stakeTokenOf(arena.metadata)).decimals;
+
+    let start = fromRound;
+    let startingCumulative = 0n;
+    if (start > 1) {
+      const previous = await this.prisma.roundYieldPoint.findFirst({
+        where: { arenaId, roundNumber: { lt: start } },
+        orderBy: { roundNumber: "desc" },
+        select: { cumulativeAtomic: true },
+      });
+      if (previous) {
+        startingCumulative = decimalToBigInt(previous.cumulativeAtomic);
+      } else {
+        // Earlier rounds were never materialized (pre-backfill): rebuild all.
+        start = 1;
+      }
+    }
+
+    const rounds = await this.prisma.round.findMany({
+      where: { arenaId, roundNumber: { gte: start }, state: { in: SERIES_STATES } },
+      orderBy: [{ roundNumber: "asc" }, { id: "asc" }],
+      select: { roundNumber: true, metadata: true },
+    });
+    const points = computeYieldPoints(rounds, assetDecimals, startingCumulative);
+
+    await this.prisma.$transaction([
+      this.prisma.roundYieldPoint.deleteMany({ where: { arenaId, roundNumber: { gte: start } } }),
+      this.prisma.roundYieldPoint.createMany({
+        data: points.map((point) => ({
+          arenaId,
+          roundNumber: point.roundNumber,
+          rateBps: point.rateBps,
+          accruedAtomic: point.accruedAtomic.toString(),
+          cumulativeAtomic: point.cumulativeAtomic.toString(),
+        })),
+      }),
+    ]);
+    return points.length;
+  }
+}
+
 export class ArenaYieldService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(private prisma: YieldPrisma) {}
 
   async getYieldSeries(
     arenaId: string,
-    options: { limit?: number; cursor?: string } = {},
+    options: { limit?: number | undefined; cursor?: string | undefined } = {},
   ): Promise<YieldSeries> {
     const limit = Math.min(Math.max(options.limit ?? 100, 1), 500);
-    const offset = options.cursor ? decodeCursor(options.cursor) : 0;
+    const afterRound = options.cursor ? decodeCursor(options.cursor) : 0;
 
     const arena = await this.prisma.arena.findFirst({ where: { id: arenaId, network: getConfiguredNetwork() },});
     if (!arena) {
       throw new Error(`Arena with ID ${arenaId} not found`);
     }
-    const metadata = (arena.metadata as Record<string, unknown>) ?? {};
-    const stakeToken =
-      typeof metadata.stakeToken === "string" && metadata.stakeToken.length > 0
-        ? metadata.stakeToken
-        : "XLM";
+    const stakeToken = stakeTokenOf(arena.metadata);
     const assetDecimals = getAssetMetadata(stakeToken).decimals;
 
-    // All resolved/settled rounds in order. The full ordered scan keeps
-    // `cumulative` correct across pages; responses are cached (see route),
-    // and per-point payloads are small (no player choices).
-    const rounds = await this.prisma.round.findMany({
-      where: { arenaId, state: { in: ["RESOLVED", "SETTLED"] } },
-      orderBy: [{ roundNumber: "asc" }, { id: "asc" }],
-      select: { roundNumber: true, metadata: true, updatedAt: true, state: true },
+    // Keyset read on the (arena_id, round_number) primary key: one page,
+    // no JSON parsing, cumulative already stored per point.
+    const rows = await this.prisma.roundYieldPoint.findMany({
+      where: { arenaId, roundNumber: { gt: afterRound } },
+      orderBy: { roundNumber: "asc" },
+      take: limit + 1,
     });
+    const hasMore = rows.length > limit;
+    const page = rows.slice(0, limit);
 
-    let running = 0n;
-    const allPoints: YieldPoint[] = rounds.map((round) => {
-      const roundMetadata = (round.metadata as Record<string, unknown>) ?? {};
-      const oracleYield =
-        typeof roundMetadata.oracleYield === "number" ? roundMetadata.oracleYield : null;
-      const resolution = roundMetadata.resolution as
-        | { payouts?: Array<{ yieldAmount?: unknown }> }
-        | undefined;
-      const payouts = Array.isArray(resolution?.payouts) ? resolution!.payouts! : [];
-      const accruedAtomic = payouts.reduce(
-        (sum, payout) => sum + parseYieldAtomic(payout?.yieldAmount, assetDecimals),
-        0n,
-      );
-      running += accruedAtomic;
-      return {
-        round: round.roundNumber,
-        timestamp: round.updatedAt.toISOString(),
-        rateBps: oracleYield === null ? null : String(Math.round(oracleYield * 100)),
-        accrued: formatAtomic(accruedAtomic, assetDecimals),
-        cumulative: formatAtomic(running, assetDecimals),
-      };
-    });
+    const [pageRounds, settled] = await Promise.all([
+      page.length === 0
+        ? Promise.resolve([])
+        : this.prisma.round.findMany({
+            where: {
+              arenaId,
+              roundNumber: { in: page.map((row) => row.roundNumber) },
+              state: { in: SERIES_STATES },
+            },
+            select: { roundNumber: true, updatedAt: true },
+          }),
+      this.prisma.round.findFirst({
+        where: { arenaId, state: "SETTLED" },
+        select: { id: true },
+      }),
+    ]);
+    const updatedAt = new Map(pageRounds.map((round) => [round.roundNumber, round.updatedAt]));
 
-    const finished = rounds.some((round) => round.state === "SETTLED");
-    const page = allPoints.slice(offset, offset + limit);
-    const hasMore = offset + limit < allPoints.length;
+    const points: YieldPoint[] = page.map((row) => ({
+      round: row.roundNumber,
+      timestamp: (updatedAt.get(row.roundNumber) ?? row.updatedAt).toISOString(),
+      rateBps: row.rateBps,
+      accrued: formatAtomic(decimalToBigInt(row.accruedAtomic), assetDecimals),
+      cumulative: formatAtomic(decimalToBigInt(row.cumulativeAtomic), assetDecimals),
+    }));
 
+    const last = page[page.length - 1];
     return {
       arenaId,
       asset: stakeToken,
       assetDecimals,
-      points: page,
-      nextCursor: hasMore ? encodeCursor(offset + limit) : null,
+      points,
+      nextCursor: hasMore && last ? encodeCursor(last.roundNumber) : null,
       hasMore,
-      finished,
+      finished: settled !== null,
     };
   }
 }

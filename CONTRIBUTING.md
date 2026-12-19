@@ -182,3 +182,11 @@ The backend has migrated to Express 5. Contributors writing new route handlers o
 4. **Path Syntax (path-to-regexp v8)**:
    - Regexp parameters and wildcard paths use updated syntax. Optional parameters are written as `{/:param}` rather than `:param?`.
 
+
+## Conventional Commits & Releases
+
+Pull request titles must follow Conventional Commits with an optional package scope:
+
+- Format: `<type>(<scope>): <summary>` (squash merges preserve the PR title as the commit message)
+- Allowed scopes: `frontend`, `backend`, `contracts/<name>`, `ops-cli`, `rate-limit`, `ci`, `docs`, `deps`
+- Changesets: Run `pnpm changeset` for user-facing or releasable package changes (docs-only PRs do not require a changeset). Contract releases include WASM hashes from `contract/deployment-manifest.json`.

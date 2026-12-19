@@ -123,6 +123,11 @@ export const CLIENT_ENV_VARS = {
     description: "Arena contract shown on /arena. When unset the page shows static demo data.",
     schema: contractId,
   },
+  NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID: {
+    section: "App",
+    description: "WalletConnect Cloud project id. Enables mobile wallets (QR code on desktop, deep link on mobile). When unset only browser extension wallets are offered.",
+    schema: z.string().trim().min(1, "must be a WalletConnect project id"),
+  },
   NEXT_PUBLIC_TELEMETRY_POLL_INTERVAL_MS: {
     section: "App",
     description: "Dashboard telemetry refresh interval.",

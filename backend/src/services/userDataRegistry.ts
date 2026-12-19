@@ -138,6 +138,7 @@ export const POSTGRES_USER_DATA: Readonly<Record<Prisma.ModelName, Classificatio
   },
 
   ArenaStats: { exempt: "Totals per arena." },
+  RoundYieldPoint: { exempt: "Yield totals per arena round." },
   Pool: { exempt: "Arena configuration." },
   BackfillCursor: { exempt: "Job state." },
   EmailSuppression: {

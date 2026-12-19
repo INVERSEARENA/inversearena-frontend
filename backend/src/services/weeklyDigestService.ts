@@ -328,14 +328,25 @@ export class WeeklyDigestService {
   async runWeeklyDigestBatch(options: {
     batchSize?: number;
     throttleMs?: number;
+    concurrency?: number;
     now?: Date;
   } = {}): Promise<{ processed: number; sent: number; skipped: number }> {
-    const { batchSize = 50, throttleMs = 100, now = new Date() } = options;
+    const { batchSize = 50, throttleMs = 100, concurrency = 10, now = new Date() } = options;
 
     const weekEnd = now;
     const weekStart = new Date(now.getTime() - 7 * 86_400_000);
+    const weekKey = weekStart.toISOString().slice(0, 10);
 
-    let skip = 0;
+    let lastUserId: string | undefined;
+    try {
+      const checkpoint = await this.prisma.weeklyDigestCheckpoint.findUnique({
+        where: { weekStart: weekKey },
+      });
+      lastUserId = checkpoint?.lastUserId ?? undefined;
+    } catch {
+      lastUserId = undefined;
+    }
+
     let processed = 0;
     let sent = 0;
     let skipped = 0;
@@ -343,29 +354,39 @@ export class WeeklyDigestService {
     while (true) {
       const users = await this.prisma.user.findMany({
         take: batchSize,
-        skip,
+        where: lastUserId ? { id: { gt: lastUserId } } : undefined,
         orderBy: { id: "asc" },
       });
 
       if (users.length === 0) break;
 
-      for (const user of users) {
-        processed++;
-        const digest = await this.buildUserDigest(user.id, weekStart, weekEnd);
-        if (!digest) {
-          skipped++;
-          continue;
+      let index = 0;
+      const workers = Array.from({ length: Math.min(concurrency, users.length) }, async () => {
+        while (index < users.length) {
+          const user = users[index++];
+          processed++;
+          const digest = await this.buildUserDigest(user.id, weekStart, weekEnd);
+          if (!digest) {
+            skipped++;
+            continue;
+          }
+          const delivered = await this.deliverDigest(digest);
+          if (delivered) sent++;
+          else skipped++;
         }
+      });
+      await Promise.all(workers);
 
-        const delivered = await this.deliverDigest(digest);
-        if (delivered) {
-          sent++;
-        } else {
-          skipped++;
-        }
+      lastUserId = users[users.length - 1]?.id;
+      try {
+        await this.prisma.weeklyDigestCheckpoint.upsert({
+          where: { weekStart: weekKey },
+          create: { weekStart: weekKey, lastUserId },
+          update: { lastUserId },
+        });
+      } catch (err) {
+        logger.warn({ err }, "Weekly digest checkpoint could not be persisted");
       }
-
-      skip += batchSize;
 
       if (throttleMs > 0 && users.length === batchSize) {
         await new Promise((resolve) => setTimeout(resolve, throttleMs));

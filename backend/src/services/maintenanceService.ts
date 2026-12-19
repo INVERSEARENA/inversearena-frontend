@@ -1,7 +1,7 @@
 import {
   MaintenanceWindowModel,
   type MaintenanceWindowDocument,
-} from "../db/models/maintenanceWindow.model";
+} from "../repositories/mongoModels";
 import { apiError } from "../utils/apiError";
 import { getCurrentLedgerSequence } from "./ledgerClock";
 

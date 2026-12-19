@@ -10,7 +10,7 @@
 
 import type { PrismaClient } from "@prisma/client";
 import { env } from "../config/env";
-import { AuditLogModel } from "../db/models/auditLog.model";
+import { AuditLogModel } from "../repositories/mongoModels";
 import { prisma } from "../db/prisma";
 import { logger } from "../utils/logger";
 

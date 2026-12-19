@@ -6,10 +6,14 @@ import { mongoose } from "./db/connection";
 import { redis } from "./cache/redisClient";
 import { shutdownTracing } from "./tracing";
 
+import type { WorkerRegistry } from "./workers/workerHarness";
+
 export interface ApplicationResources {
   httpServer: Server;
   txQueue?: Queue;
   stopWorkers?: () => Promise<void>;
+  workerRegistry?: WorkerRegistry;
+  shutdownDeadlineMs?: number;
 }
 
 let shuttingDown = false;
@@ -21,6 +25,9 @@ export async function shutdownApplication(resources: ApplicationResources): Prom
   await new Promise<void>((resolve, reject) => {
     resources.httpServer.close((error) => (error ? reject(error) : resolve()));
   });
+  if (resources.workerRegistry) {
+    await resources.workerRegistry.stopAll(resources.shutdownDeadlineMs ?? 10_000);
+  }
   await resources.stopWorkers?.();
   await resources.txQueue?.close();
   await Promise.allSettled([redis.quit(), prisma.$disconnect(), mongoose.disconnect()]);
