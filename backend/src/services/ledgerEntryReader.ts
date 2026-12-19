@@ -144,16 +144,33 @@ export async function readArenaHotState(
   );
   const values: Record<string, unknown> = {};
   let sawEntry = false;
+  const keyToSpec = new Map<string, number>();
+  for (const [specIndex, key] of ledgerKeys.entries()) {
+    keyToSpec.set(key.toXDR("base64"), specIndex);
+  }
+
+  const batches = chunkKeys(ledgerKeys);
+  const concurrency = Math.max(1, Number(process.env.LEDGER_ENTRY_FETCH_CONCURRENCY ?? 4));
+  const responses: Array<{ entries: Array<{ key?: string; xdr: string; liveUntilLedgerSeq?: number | string }> }> =
+    new Array(batches.length);
+
+  let nextBatch = 0;
+  async function fetchWorker(): Promise<void> {
+    while (nextBatch < batches.length) {
+      const index = nextBatch++;
+      responses[index] = await source.getLedgerEntries(batches[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, batches.length) }, () => fetchWorker()));
+
   let offset = 0;
-  for (const batch of chunkKeys(ledgerKeys)) {
-    const response = await source.getLedgerEntries(batch);
+  for (const [batchIndex, batch] of batches.entries()) {
+    const response = responses[batchIndex] ?? { entries: [] };
     const batchItems: LedgerEntryItem[] = [];
 
     for (const [index, entry] of response.entries.entries()) {
       if (!entry?.xdr) continue;
-      const byKey = entry.key
-        ? specs.findIndex((spec, specIndex) => ledgerKeys[specIndex]?.toXDR("base64") === entry.key)
-        : offset + index;
+      const byKey = entry.key ? (keyToSpec.get(entry.key) ?? -1) : offset + index;
       const spec = specs[byKey];
       if (!spec) continue;
       sawEntry = true;
