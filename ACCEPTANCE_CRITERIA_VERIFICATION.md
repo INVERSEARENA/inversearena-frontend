@@ -20,7 +20,7 @@ From issue #687:
 **Status**: ✅ **SATISFIED**
 
 **Evidence**:
-- **Location**: `contracts/arena/src/lib.rs` lines 78-115
+- **Location**: `contract/arena/src/lib.rs` lines 78-115
 - **Implementation**:
   ```rust
   // Update entry fee if provided
@@ -63,7 +63,7 @@ From issue #687:
 **Status**: ✅ **SATISFIED**
 
 **Evidence**:
-- **Location**: `contracts/arena/src/lib.rs` line 88
+- **Location**: `contract/arena/src/lib.rs` line 88
 - **Implementation**:
   ```rust
   // Require admin authentication
@@ -89,7 +89,7 @@ From issue #687:
 **Status**: ✅ **SATISFIED**
 
 **Evidence**:
-- **Location**: `contracts/arena/src/lib.rs` lines 90-93
+- **Location**: `contract/arena/src/lib.rs` lines 90-93
 - **Implementation**:
   ```rust
   // Check that game hasn't started yet
@@ -125,7 +125,7 @@ From issue #687:
 **Evidence**:
 
 #### Entry Fee Validation (fee > 0)
-- **Location**: `contracts/arena/src/lib.rs` lines 98-102
+- **Location**: `contract/arena/src/lib.rs` lines 98-102
 - **Implementation**:
   ```rust
   if let Some(fee) = new_entry_fee {
@@ -142,7 +142,7 @@ From issue #687:
 - ✅ Test 18: `initialize_rejects_zero_entry_fee` - Also validates during initialization
 
 #### Deadline Validation (deadline in future)
-- **Location**: `contracts/arena/src/lib.rs` lines 109-114
+- **Location**: `contract/arena/src/lib.rs` lines 109-114
 - **Implementation**:
   ```rust
   if let Some(deadline) = new_join_deadline {
@@ -166,14 +166,14 @@ From issue #687:
 **Status**: ✅ **SATISFIED**
 
 **Evidence**:
-- **Location**: `contracts/arena/src/lib.rs` line 119
+- **Location**: `contract/arena/src/lib.rs` line 119
 - **Implementation**:
   ```rust
   // Emit configuration event
   ArenaEvents::arena_configured(&env);
   ```
 
-- **Event Definition**: `contracts/arena/src/events.rs` lines 10-12
+- **Event Definition**: `contract/arena/src/events.rs` lines 10-12
   ```rust
   pub fn arena_configured(env: &Env) {
       env.events().publish((symbol_short!("CFGD"),), ());

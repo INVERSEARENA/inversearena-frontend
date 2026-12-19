@@ -3,7 +3,7 @@ import request from "supertest";
 import { test } from "node:test";
 import assert from "node:assert";
 import { createRoundProofBundleRouter } from "../../src/routes/roundProofBundle";
-import { RoundProofBundleService } from "../../src/services/roundProofBundleService";
+import { RoundProofBundleService } from "../../src/proof/roundProofBundleService";
 import { errorHandler } from "../../src/middleware/errorHandler";
 import { prisma } from "../../src/db/prisma";
 import { redis } from "../../src/cache/redisClient";
@@ -112,7 +112,7 @@ test("GET /api/rounds/:id/proof-bundle returns 400 when id param is missing enti
 });
 
 test("GET /api/rounds/:id/proof-bundle returns 404 when the round does not exist", async () => {
-  prisma.round = { findUnique: async () => null } as any;
+  prisma.round = { findFirst: async () => null } as any;
 
   const app = buildApp();
   const response = await request(app).get(`/api/rounds/does-not-exist/proof-bundle`);
@@ -122,7 +122,7 @@ test("GET /api/rounds/:id/proof-bundle returns 404 when the round does not exist
 });
 
 test("GET /api/rounds/:id/proof-bundle returns 409 ROUND_NOT_RESOLVED for an OPEN round", async () => {
-  prisma.round = { findUnique: async () => resolvedRoundRow({ state: "OPEN", metadata: null }) } as any;
+  prisma.round = { findFirst: async () => resolvedRoundRow({ state: "OPEN", metadata: null }) } as any;
 
   const app = buildApp();
   const response = await request(app).get(`/api/rounds/${ROUND_ID}/proof-bundle`);
@@ -133,7 +133,7 @@ test("GET /api/rounds/:id/proof-bundle returns 409 ROUND_NOT_RESOLVED for an OPE
 
 test("GET /api/rounds/:id/proof-bundle returns 409 ROUND_PROOF_BUNDLE_UNAVAILABLE for a legacy round with no allActivePlayerIds", async () => {
   prisma.round = {
-    findUnique: async () =>
+    findFirst: async () =>
       resolvedRoundRow({
         metadata: {
           playerChoices: [{ userId: "p1", choice: "heads", stake: 100 }],
@@ -144,7 +144,7 @@ test("GET /api/rounds/:id/proof-bundle returns 409 ROUND_PROOF_BUNDLE_UNAVAILABL
         },
       }),
   } as any;
-  prisma.arena = { findUnique: async () => ({ metadata: { contractAddress: ARENA_CONTRACT_ID } }) } as any;
+  prisma.arena = { findFirst: async () => ({ metadata: { contractAddress: ARENA_CONTRACT_ID } }) } as any;
 
   const app = buildApp();
   const response = await request(app).get(`/api/rounds/${ROUND_ID}/proof-bundle`);
@@ -154,8 +154,8 @@ test("GET /api/rounds/:id/proof-bundle returns 409 ROUND_PROOF_BUNDLE_UNAVAILABL
 });
 
 test("GET /api/rounds/:id/proof-bundle returns 200 with a well-formed bundle for a resolved round", async () => {
-  prisma.round = { findUnique: async () => resolvedRoundRow() } as any;
-  prisma.arena = { findUnique: async () => ({ metadata: { contractAddress: ARENA_CONTRACT_ID } }) } as any;
+  prisma.round = { findFirst: async () => resolvedRoundRow() } as any;
+  prisma.arena = { findFirst: async () => ({ metadata: { contractAddress: ARENA_CONTRACT_ID } }) } as any;
 
   const app = buildApp();
   const response = await request(app).get(`/api/rounds/${ROUND_ID}/proof-bundle`);
@@ -169,14 +169,14 @@ test("GET /api/rounds/:id/proof-bundle returns 200 with a well-formed bundle for
 });
 
 test("GET /api/rounds/:id/proof-bundle serves a cached response on the second call without re-querying the DB (duplicate delivery)", async () => {
-  let findUniqueCalls = 0;
+  let findFirstCalls = 0;
   prisma.round = {
-    findUnique: async () => {
-      findUniqueCalls += 1;
+    findFirst: async () => {
+      findFirstCalls += 1;
       return resolvedRoundRow();
     },
   } as any;
-  prisma.arena = { findUnique: async () => ({ metadata: { contractAddress: ARENA_CONTRACT_ID } }) } as any;
+  prisma.arena = { findFirst: async () => ({ metadata: { contractAddress: ARENA_CONTRACT_ID } }) } as any;
 
   const app = buildApp();
   const first = await request(app).get(`/api/rounds/${ROUND_ID}/proof-bundle`);
@@ -185,6 +185,6 @@ test("GET /api/rounds/:id/proof-bundle serves a cached response on the second ca
   assert.strictEqual(first.status, 200);
   assert.strictEqual(second.status, 200);
   assert.strictEqual(second.headers["x-cache"], "HIT");
-  assert.strictEqual(findUniqueCalls, 1);
+  assert.strictEqual(findFirstCalls, 1);
   assert.deepStrictEqual(first.body.data, second.body.data);
 });

@@ -12,13 +12,16 @@
  *   notifications  → NotificationPreferencesService.getPreferences  (GET /api/users/me/notifications)
  *   platform       → MaintenanceService.getStatus              (GET /api/maintenance/status)
  *
- * Sections run concurrently under a per-section timeout and are reported
- * independently as `ok`, `unavailable`, or `stale` so one slow dependency
- * (typically the ledger RPC behind the platform section) never blocks the
- * rest of the dashboard. `stale` means the fresh read failed or timed out but
- * a recent cached read for the *same principal* exists — wallet-private
- * entries are keyed by userId and never shared across principals; the
- * platform section is public and keyed globally.
+ * Sections are declared in a registry with their own cache policy, bootstrap
+ * budget and hard timeout, and are composed in parallel within TOTAL_BUDGET_MS.
+ * Results are cached per (user, ledger) — the platform section is public and
+ * keyed globally — and concurrent requests for the same key share one load.
+ *
+ * A section that misses the budget comes back with `pending: true` while its
+ * load carries on; the client fetches it from
+ * GET /api/dashboard/bootstrap/sections/:section, which joins that same load.
+ * `stale` means no fresh value arrived but a recent one for the *same
+ * principal* exists (#1957).
  */
 
 import { createHash, randomUUID } from "crypto";
@@ -35,6 +38,7 @@ import {
   dashboardBootstrapTotal,
   dashboardBootstrapSectionDuration,
   dashboardBootstrapSectionFailures,
+  dashboardBootstrapSectionCache,
 } from "../utils/metrics";
 
 export type SectionState = "ok" | "unavailable" | "stale";
@@ -44,6 +48,8 @@ export interface BootstrapSection<T> {
   data: T | null;
   etag: string;
   latencyMs: number;
+  /** True when the load is still running and should be fetched lazily. */
+  pending: boolean;
   /** Populated for `stale`/`unavailable` — never contains user input. */
   error?: { reason: "timeout" | "error"; code: string; message: string };
 }
@@ -69,16 +75,46 @@ export interface DashboardBootstrapResponse {
   };
 }
 
-export type SectionName = keyof DashboardBootstrapResponse["sections"];
+type Sections = DashboardBootstrapResponse["sections"];
+export type SectionName = keyof Sections;
 
-/** Per-section timeout — a slow dependency must not block sibling sections. */
-export const SECTION_TIMEOUT_MS = 700;
-/** How long a successful section read may serve `stale` after a failed refresh. */
+/** Longest the bootstrap response waits for any section. */
+export const TOTAL_BUDGET_MS = 400;
+/** Share of the budget spent learning the current ledger before loading uncached. */
+export const LEDGER_WAIT_MS = 100;
+/** How long a successful read may serve `stale` after a failed or late refresh. */
 export const SECTION_CACHE_TTL_MS = 30_000;
+/** Upper bound on cached sections per process; the oldest entry is evicted. */
+export const MAX_CACHED_SECTIONS = 10_000;
+
+export interface SectionPolicy {
+  /** `private` entries are keyed by user; `public` ones are shared. */
+  scope: "private" | "public";
+  /** How long the bootstrap waits before marking the section pending. */
+  budgetMs: number;
+  /** When the load itself is abandoned. */
+  timeoutMs: number;
+}
+
+export const SECTION_POLICIES: Readonly<Record<SectionName, SectionPolicy>> = {
+  profile: { scope: "private", budgetMs: 350, timeoutMs: 5_000 },
+  watchlist: { scope: "private", budgetMs: 250, timeoutMs: 3_000 },
+  portfolio: { scope: "private", budgetMs: TOTAL_BUDGET_MS, timeoutMs: 10_000 },
+  notifications: { scope: "private", budgetMs: 250, timeoutMs: 3_000 },
+  platform: { scope: "public", budgetMs: 300, timeoutMs: 5_000 },
+};
+
+export function isSectionName(value: string): value is SectionName {
+  return Object.prototype.hasOwnProperty.call(SECTION_POLICIES, value);
+}
+
+type SectionLoaders = {
+  [Name in SectionName]: (userId: string) => Promise<NonNullable<Sections[Name]["data"]>>;
+};
 
 class SectionTimeoutError extends Error {
-  constructor() {
-    super(`section timed out after ${SECTION_TIMEOUT_MS}ms`);
+  constructor(ms: number) {
+    super(`section timed out after ${ms}ms`);
     this.name = "SectionTimeoutError";
   }
 }
@@ -87,32 +123,38 @@ interface CachedSection {
   data: unknown;
   etag: string;
   cachedAt: number;
+  /** Ledger the value was read at; null when the RPC was unreachable. */
+  ledger: number | null;
 }
 
-/**
- * Process-local section cache. Keys are `userId:section` for wallet-private
- * sections and `public:section` for the platform section, so a wallet's data
- * can never be served to another principal.
- */
 const sectionCache = new Map<string, CachedSection>();
+const inFlight = new Map<string, Promise<CachedSection>>();
 
 export function resetSectionCacheForTest(): void {
   sectionCache.clear();
+  inFlight.clear();
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+/** O(1) insert; Map order makes the first key the least recently written. */
+function remember(key: string, entry: CachedSection): void {
+  sectionCache.delete(key);
+  sectionCache.set(key, entry);
+  if (sectionCache.size > MAX_CACHED_SECTIONS) {
+    sectionCache.delete(sectionCache.keys().next().value!);
+  }
+}
+
+/** Resolves to `onTimeout()` if the promise has not settled within `ms`. */
+function within<T>(promise: Promise<T>, ms: number, onTimeout: () => T): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new SectionTimeoutError()), ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      },
-    );
+    const timer = setTimeout(() => {
+      try {
+        resolve(onTimeout());
+      } catch (error) {
+        reject(error);
+      }
+    }, ms);
+    promise.then(resolve, reject).finally(() => clearTimeout(timer));
   });
 }
 
@@ -120,55 +162,24 @@ function generateETag(serialized: string): string {
   return `"${createHash("sha1").update(serialized).digest("hex").slice(0, 20)}"`;
 }
 
-function toSection<T>(
-  section: SectionName,
-  cacheKey: string,
-  start: number,
-  result: PromiseSettledResult<T>,
+/** A value without a fresh read behind it: recent cache if any, else nothing. */
+function fallbackSection<T>(
+  key: string,
+  latencyMs: number,
+  pending: boolean,
+  error: NonNullable<BootstrapSection<T>["error"]>,
 ): BootstrapSection<T> {
-  const latencyMs = Date.now() - start;
-
-  if (result.status === "fulfilled") {
-    const etag = generateETag(JSON.stringify(result.value));
-    sectionCache.set(cacheKey, { data: result.value, etag, cachedAt: Date.now() });
-    dashboardBootstrapSectionDuration.observe({ section, state: "ok" }, latencyMs / 1000);
-    return { state: "ok", data: result.value, etag, latencyMs };
+  const cached = sectionCache.get(key);
+  if (cached && Date.now() - cached.cachedAt <= SECTION_CACHE_TTL_MS) {
+    return { state: "stale", data: cached.data as T, etag: cached.etag, latencyMs, pending, error };
   }
-
-  const error = result.reason instanceof Error ? result.reason : new Error(String(result.reason));
-  const isTimeout = error instanceof SectionTimeoutError;
-  const reason = isTimeout ? "timeout" : "error";
-  dashboardBootstrapSectionFailures.inc({ section, reason });
-
-  const cached = sectionCache.get(cacheKey);
-  const fresh = cached && Date.now() - cached.cachedAt <= SECTION_CACHE_TTL_MS;
-
-  if (fresh && cached) {
-    dashboardBootstrapSectionDuration.observe({ section, state: "stale" }, latencyMs / 1000);
-    return {
-      state: "stale",
-      data: cached.data as T,
-      etag: cached.etag,
-      latencyMs,
-      error: {
-        reason,
-        code: isTimeout ? "SECTION_TIMEOUT" : "SECTION_ERROR",
-        message: error.message,
-      },
-    };
-  }
-
-  dashboardBootstrapSectionDuration.observe({ section, state: "unavailable" }, latencyMs / 1000);
   return {
     state: "unavailable",
     data: null,
-    etag: generateETag(`unavailable:${cacheKey}:${Date.now()}`),
+    etag: generateETag(`unavailable:${key}:${Date.now()}`),
     latencyMs,
-    error: {
-      reason,
-      code: isTimeout ? "SECTION_TIMEOUT" : "SECTION_ERROR",
-      message: error.message,
-    },
+    pending,
+    error,
   };
 }
 
@@ -193,16 +204,21 @@ function computeConfigRevision(): string {
 }
 
 export class DashboardBootstrapService {
-  private readonly watchlistService: WatchlistService;
-  private readonly portfolioService: PortfolioExposureService;
-  private readonly notificationsService: NotificationPreferencesService;
-  private readonly maintenanceService: MaintenanceService;
+  private readonly loaders: SectionLoaders;
 
-  constructor(private readonly prisma: PrismaClient) {
-    this.watchlistService = new WatchlistService(prisma);
-    this.portfolioService = new PortfolioExposureService(prisma);
-    this.notificationsService = new NotificationPreferencesService(prisma);
-    this.maintenanceService = new MaintenanceService();
+  constructor(prisma: PrismaClient, loaders: Partial<SectionLoaders> = {}) {
+    const watchlist = new WatchlistService(prisma);
+    const portfolio = new PortfolioExposureService(prisma);
+    const notifications = new NotificationPreferencesService(prisma);
+    const maintenance = new MaintenanceService();
+    this.loaders = {
+      profile: (userId) => getUserProfileSummary(prisma, userId),
+      watchlist: async (userId) => ({ watchedArenaIds: await watchlist.list(userId) }),
+      portfolio: (userId) => portfolio.getPortfolioExposure(userId),
+      notifications: (userId) => notifications.getPreferences(userId),
+      platform: () => maintenance.getStatus(),
+      ...loaders,
+    };
   }
 
   async compose(userId: string): Promise<DashboardBootstrapResponse> {
@@ -218,30 +234,21 @@ export class DashboardBootstrapService {
       serverTimeError = "SERVER_TIME_UNAVAILABLE";
     }
 
-    const privatePrefix = `${userId}:`;
+    const ledgerSequence = await this.resolveLedgerSequence();
+    const names = Object.keys(SECTION_POLICIES) as SectionName[];
+    const results = await Promise.all(
+      names.map((name) => {
+        // All sections start together and share one deadline.
+        const remaining = generatedAtMs + TOTAL_BUDGET_MS - Date.now();
+        const waitMs = Math.max(0, Math.min(SECTION_POLICIES[name].budgetMs, remaining));
+        return this.runSection(name, userId, ledgerSequence, waitMs);
+      }),
+    );
+    const sections = Object.fromEntries(
+      names.map((name, i) => [name, results[i]]),
+    ) as unknown as Sections;
 
-    const [profile, watchlist, portfolio, notifications, platform, ledgerSequence] =
-      await Promise.all([
-        this.runSection("profile", `${privatePrefix}profile`, () =>
-          getUserProfileSummary(this.prisma, userId),
-        ),
-        this.runSection("watchlist", `${privatePrefix}watchlist`, async () => ({
-          watchedArenaIds: await this.watchlistService.list(userId),
-        })),
-        this.runSection("portfolio", `${privatePrefix}portfolio`, () =>
-          this.portfolioService.getPortfolioExposure(userId),
-        ),
-        this.runSection("notifications", `${privatePrefix}notifications`, () =>
-          this.notificationsService.getPreferences(userId),
-        ),
-        this.runSection("platform", `public:platform`, () => this.maintenanceService.getStatus()),
-        this.resolveLedgerSequence(),
-      ]);
-
-    const sections = { profile, watchlist, portfolio, notifications, platform };
-    const allOk = Object.values(sections).every((section) => section.state === "ok");
-    const outcome = allOk ? "ok" : "partial";
-
+    const outcome = results.every((section) => section.state === "ok") ? "ok" : "partial";
     dashboardBootstrapTotal.inc({ outcome });
 
     return {
@@ -257,25 +264,108 @@ export class DashboardBootstrapService {
     };
   }
 
-  private async runSection<T>(
-    section: SectionName,
-    cacheKey: string,
-    load: () => Promise<T>,
-  ): Promise<BootstrapSection<T>> {
-    const start = Date.now();
-    // Promise.resolve().then(load) converts synchronous throws into
-    // rejections so one broken section can never reject the composition.
-    const [result] = await Promise.allSettled([
-      withTimeout(Promise.resolve().then(load), SECTION_TIMEOUT_MS),
-    ]);
-    return toSection(section, cacheKey, start, result);
+  /** One section, waiting for its full load — the lazy fetch for pending ones. */
+  async getSection<Name extends SectionName>(userId: string, name: Name): Promise<Sections[Name]> {
+    const ledger = await this.resolveLedgerSequence();
+    const section = await this.runSection(name, userId, ledger, SECTION_POLICIES[name].timeoutMs);
+    return section as Sections[Name];
   }
 
-  private async resolveLedgerSequence(): Promise<number | null> {
-    try {
-      return await getCurrentLedgerSequence();
-    } catch {
-      return null;
+  private async runSection(
+    name: SectionName,
+    userId: string,
+    ledger: number | null,
+    waitMs: number,
+  ): Promise<BootstrapSection<unknown>> {
+    const start = Date.now();
+    const key = SECTION_POLICIES[name].scope === "public" ? `public:${name}` : `${userId}:${name}`;
+
+    const cached = sectionCache.get(key);
+    if (cached && ledger !== null && cached.ledger === ledger) {
+      dashboardBootstrapSectionCache.inc({ section: name, result: "hit" });
+      return { state: "ok", data: cached.data, etag: cached.etag, latencyMs: 0, pending: false };
     }
+
+    const load = this.loadSection(name, userId, key, ledger);
+    const ready = load.then(
+      (entry): BootstrapSection<unknown> => ({
+        state: "ok",
+        data: entry.data,
+        etag: entry.etag,
+        latencyMs: Date.now() - start,
+        pending: false,
+      }),
+      (error: Error) => {
+        const isTimeout = error instanceof SectionTimeoutError;
+        return fallbackSection(key, Date.now() - start, false, {
+          reason: isTimeout ? "timeout" : "error",
+          code: isTimeout ? "SECTION_TIMEOUT" : "SECTION_ERROR",
+          message: error.message,
+        });
+      },
+    );
+
+    return within(ready, waitMs, () => {
+      dashboardBootstrapSectionFailures.inc({ section: name, reason: "timeout" });
+      return fallbackSection(key, Date.now() - start, true, {
+        reason: "timeout",
+        code: "SECTION_PENDING",
+        message: "section is still loading",
+      });
+    });
+  }
+
+  /** Single-flight load per (section key, ledger); caches and measures the result. */
+  private loadSection(
+    name: SectionName,
+    userId: string,
+    key: string,
+    ledger: number | null,
+  ): Promise<CachedSection> {
+    const flightKey = `${key}@${ledger}`;
+    const running = inFlight.get(flightKey);
+    if (running) {
+      dashboardBootstrapSectionCache.inc({ section: name, result: "coalesced" });
+      return running;
+    }
+    dashboardBootstrapSectionCache.inc({ section: name, result: "miss" });
+
+    const start = Date.now();
+    const observe = (state: string) =>
+      dashboardBootstrapSectionDuration.observe({ section: name, state }, (Date.now() - start) / 1000);
+    const { timeoutMs } = SECTION_POLICIES[name];
+    // Promise.resolve().then turns a synchronous throw into a rejection, so one
+    // broken section can never reject the composition.
+    const source: Promise<unknown> = Promise.resolve().then<unknown>(() => this.loaders[name](userId));
+
+    const load = within(source, timeoutMs, () => {
+      throw new SectionTimeoutError(timeoutMs);
+    })
+      .then(
+        (data) => {
+          const entry = { data, etag: generateETag(JSON.stringify(data)), cachedAt: Date.now(), ledger };
+          remember(key, entry);
+          observe("ok");
+          return entry;
+        },
+        (error: unknown) => {
+          observe("unavailable");
+          dashboardBootstrapSectionFailures.inc({
+            section: name,
+            reason: error instanceof SectionTimeoutError ? "timeout" : "error",
+          });
+          throw error instanceof Error ? error : new Error(String(error));
+        },
+      )
+      .finally(() => inFlight.delete(flightKey));
+
+    inFlight.set(flightKey, load);
+    return load;
+  }
+
+  /** Never spends more than LEDGER_WAIT_MS; a late read still warms the ledger clock. */
+  private resolveLedgerSequence(): Promise<number | null> {
+    const read = getCurrentLedgerSequence().catch(() => null);
+    return within<number | null>(read, LEDGER_WAIT_MS, () => null);
   }
 }

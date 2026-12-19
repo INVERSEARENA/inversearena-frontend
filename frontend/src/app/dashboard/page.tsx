@@ -15,6 +15,7 @@ import {
 import { GlobalIntelTicker } from "@/features/dashboard-home/components/GlobalIntelTicker";
 import { RecentGames } from "@/features/dashboard-home/components/RecentGames";
 import { Announcements } from "@/features/dashboard-home/components/Announcements";
+import { AccountOverview } from "@/features/dashboard-home/components/AccountOverview";
 import { MetricsPanel } from "@/features/dashboard-home/components/MetricsPanel";
 import { ClaimInboxPanel } from "@/features/claim-inbox/components/ClaimInboxPanel";
 import { PoolCreationModal } from "@/components/modals/PoolCreationModal";
@@ -126,6 +127,8 @@ function DashboardHomeView() {
 
       {/* Full width: the inbox is a list, and it is the one panel whose rows
           carry a per-item state the user has to be able to read at a glance. */}
+      <AccountOverview />
+
       <div className="grid grid-cols-1 gap-6">
         <ClaimInboxPanel />
       </div>

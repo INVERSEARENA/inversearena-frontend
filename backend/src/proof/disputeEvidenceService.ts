@@ -27,9 +27,9 @@ import {
   RoundNotResolvedError,
   RoundProofBundleUnavailableError,
 } from './roundProofBundleService';
-import { negotiateCapability } from './contractCapability';
-import { getCurrentLedgerSequence } from './ledgerClock';
-import { getRollbackGuard } from './ledgerContinuity';
+import { negotiateCapability } from '../services/contractCapability';
+import { getCurrentLedgerSequence } from '../services/ledgerClock';
+import { getRollbackGuard } from '../services/ledgerContinuity';
 import { getStellarConfig, type StellarConfig } from '../config/stellarConfig';
 import { Money } from '../types/money';
 import { contextLogger, maskWalletAddress } from '../utils/logger';
@@ -166,7 +166,7 @@ export class DisputeEvidenceService {
     const worker = async (): Promise<void> => {
       while (next < requestors.length) {
         const index = next++;
-        const requestor = requestors[index];
+        const requestor = requestors[index]!;
         try {
           results[index] = { requestor, package: await this.generatePackage(arenaId, roundNumber, requestor, { bundle }) };
         } catch (error) {

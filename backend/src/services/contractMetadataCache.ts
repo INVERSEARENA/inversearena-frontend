@@ -182,17 +182,25 @@ export class ContractMetadataCache {
    * Invalidation triggered when contract upgrade or state rollback is detected.
    */
   invalidateContract(contractId: string, reason: InvalidationReason): number {
+    return this.invalidateContracts([contractId], reason);
+  }
+
+  /** Drops every entry of the given contracts in one pass: O(entries + contracts). */
+  invalidateContracts(contractIds: readonly string[], reason: InvalidationReason): number {
+    if (contractIds.length === 0) return 0;
+
+    const targets = new Set(contractIds);
     let count = 0;
     for (const [key, entry] of this.memoryCache.entries()) {
-      if (entry.identity.contractId === contractId) {
+      if (targets.has(entry.identity.contractId)) {
         this.memoryCache.delete(key);
         count++;
       }
     }
 
-    contractMetadataCacheInvalidationsTotal.inc({ reason });
+    contractMetadataCacheInvalidationsTotal.inc({ reason }, targets.size);
     logger.info(
-      { event: "contract_metadata_invalidated", contractId, reason, count },
+      { event: "contract_metadata_invalidated", contractIds: [...targets], reason, count },
       "Invalidated contract metadata cache entries",
     );
     return count;

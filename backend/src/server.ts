@@ -28,7 +28,7 @@ import { jackpotService } from "./services/jackpotService";
 import { AdminService } from "./services/adminService";
 import { AuthService } from "./services/authService";
 import { RoundService } from "./services/roundService";
-import { RoundProofBundleService } from "./services/roundProofBundleService";
+import { RoundProofBundleService } from "./proof/roundProofBundleService";
 import { TransactionIntentService } from "./services/transactionIntentService";
 import { createTxQueue } from "./queues/txQueue";
 import { startTxReconcilerWorker } from "./workers/txReconciler";

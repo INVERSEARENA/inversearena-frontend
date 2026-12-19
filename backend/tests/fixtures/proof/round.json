@@ -1,0 +1,25 @@
+{
+  "round": {
+    "id": "round-golden-1",
+    "arenaId": "arena-golden-1",
+    "roundNumber": 3,
+    "state": "SETTLED",
+    "createdAt": "2026-01-02T03:04:05.000Z",
+    "updatedAt": "2026-01-02T03:14:05.000Z",
+    "network": "testnet",
+    "oracleYield": 4.25,
+    "randomSeed": "seed-golden",
+    "playerChoices": [
+      { "userId": "user-c", "choice": "heads", "stake": 100 },
+      { "userId": "user-a", "choice": "tails", "stake": { "atomicAmount": "1000000000", "asset": { "code": "USDC" } }, "timestamp": "2026-01-02T03:05:00.000Z" },
+      { "userId": "user-b", "choice": "tails", "stake": 100 }
+    ],
+    "allActivePlayerIds": ["user-d", "user-c", "user-b", "user-a", "user-a"],
+    "resolution": {
+      "eliminatedPlayers": ["user-b", "user-a", "user-d"],
+      "payouts": [{ "userId": "user-c", "amount": 300, "transactionHash": "tx-golden" }],
+      "poolBalances": { "user-c": 300 }
+    }
+  },
+  "arena": { "id": "arena-golden-1", "network": "testnet", "metadata": { "contractAddress": "CGOLDEN" } }
+}

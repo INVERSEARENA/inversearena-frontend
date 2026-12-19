@@ -64,6 +64,15 @@ export const dashboardBootstrapSectionFailures = createCounter(
   { domain: "ops" },
 );
 
+export const dashboardBootstrapSectionCache = createCounter(
+  {
+    name: "inversearena_dashboard_bootstrap_section_cache_total",
+    help: "Dashboard section reads by cache result (hit/miss/coalesced), by section",
+    labelNames: ["section", "result"],
+  },
+  { domain: "ops" },
+);
+
 // #1503: tamper-evident administrative audit chain
 export const auditAppendsTotal = createCounter(
   {

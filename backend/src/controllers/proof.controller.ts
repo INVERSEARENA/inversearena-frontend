@@ -4,15 +4,13 @@
 
 import type { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
-import { AsyncProofBundleService } from '../services/asyncProofBundleService';
-import { AsyncProofEvidenceService } from '../services/asyncProofEvidenceService';
-import { ProofStorageService } from '../services/proofStorageService';
+import { ProofService } from '../proof/proofService';
+import { ProofStorageService } from '../proof/storage';
 import type { Queue } from 'bullmq';
 import type { ProofGenerationJob } from '../types/proof';
 
 export class ProofController {
-  private bundleService: AsyncProofBundleService;
-  private evidenceService: AsyncProofEvidenceService;
+  private proofs: ProofService;
   private storage: ProofStorageService;
 
   constructor(
@@ -20,8 +18,21 @@ export class ProofController {
     private proofQueue?: Queue<ProofGenerationJob>
   ) {
     this.storage = new ProofStorageService();
-    this.bundleService = new AsyncProofBundleService(prisma, this.storage);
-    this.evidenceService = new AsyncProofEvidenceService(prisma, this.storage, this.bundleService);
+    this.proofs = new ProofService(prisma, this.storage);
+  }
+
+  /** 202 for an artifact that is not cached yet and has been queued for generation. */
+  private async respondQueued(
+    res: Response,
+    queue: Queue<ProofGenerationJob>,
+    roundId: string
+  ): Promise<void> {
+    const jobId = await this.proofs.enqueue(queue, roundId, 'dispute');
+    res.status(202).json({
+      success: true,
+      message: 'Proof generation queued',
+      data: { jobId, roundId },
+    });
   }
 
   /**
@@ -31,9 +42,12 @@ export class ProofController {
    */
   async getProofBundle(req: Request, res: Response): Promise<void> {
     try {
-      const { roundId } = req.params;
+      const roundId = String(req.params.roundId);
 
-      const bundle = await this.bundleService.getOrGenerateProofBundle(roundId);
+      const bundle = this.proofQueue
+        ? await this.proofs.findBundle(roundId)
+        : await this.proofs.getBundle(roundId);
+      if (!bundle) return await this.respondQueued(res, this.proofQueue!, roundId);
 
       // Set immutable cache headers for settled rounds
       if (bundle.state === 'SETTLED') {
@@ -64,12 +78,13 @@ export class ProofController {
    */
   async getDisputeEvidence(req: Request, res: Response): Promise<void> {
     try {
-      const { roundId, userId } = req.params;
+      const roundId = String(req.params.roundId);
+      const userId = String(req.params.userId);
 
-      const evidence = await this.evidenceService.getOrGenerateEvidence(
-        roundId,
-        userId
-      );
+      const evidence = this.proofQueue
+        ? await this.proofs.findEvidence(roundId, userId)
+        : await this.proofs.getEvidence(roundId, userId);
+      if (!evidence) return await this.respondQueued(res, this.proofQueue!, roundId);
 
       // Set immutable cache headers for settled rounds
       if (evidence.roundState === 'SETTLED') {
@@ -100,7 +115,7 @@ export class ProofController {
    */
   async triggerProofGeneration(req: Request, res: Response): Promise<void> {
     try {
-      const { roundId } = req.params;
+      const roundId = String(req.params.roundId);
 
       // Verify round exists
       const round = await this.prisma.round.findUnique({
@@ -117,8 +132,7 @@ export class ProofController {
 
       if (!this.proofQueue) {
         // Fallback: generate synchronously
-        const bundle = await this.bundleService.generateProofBundle(roundId);
-        const evidenceHashes = await this.evidenceService.generateAllEvidence(roundId);
+        const { bundle, evidenceHashes } = await this.proofs.generateAll(roundId);
 
         res.json({
           success: true,
@@ -131,20 +145,13 @@ export class ProofController {
         return;
       }
 
-      // Queue async generation
-      const job = await this.proofQueue.add('generate-proofs', {
-        roundId,
-        arenaId: round.arenaId,
-        roundNumber: round.roundNumber,
-        trigger: 'manual',
-        requestedAt: new Date(),
-      });
+      const jobId = await this.proofs.enqueue(this.proofQueue, roundId, 'manual');
 
       res.json({
         success: true,
         message: 'Proof generation queued',
         data: {
-          jobId: job.id,
+          jobId,
           roundId,
         },
       });
@@ -164,7 +171,7 @@ export class ProofController {
    */
   async invalidateProofs(req: Request, res: Response): Promise<void> {
     try {
-      const { roundId } = req.params;
+      const roundId = String(req.params.roundId);
 
       await this.storage.invalidateRound(roundId);
 

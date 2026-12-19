@@ -18,12 +18,12 @@ import type { ParticipantEligibilityService } from "../services/participantEligi
 import type { ActiveStakeLimitsService } from "../services/activeStakeLimitsService";
 import { ActiveStakeLimitError } from "../services/activeStakeLimitsService";
 import type { ArenaHealthService } from "../services/arenaHealthService";
-import type { DisputeEvidenceService } from "../services/disputeEvidenceService";
+import type { DisputeEvidenceService } from "../proof/disputeEvidenceService";
 import {
   EvidenceArenaNotFoundError,
   EvidenceRoundNotFoundError,
   EvidenceNotParticipantError,
-} from "../services/disputeEvidenceService";
+} from "../proof/disputeEvidenceService";
 import type { RematchService } from "../services/rematchService";
 import {
   RematchArenaNotFoundError,

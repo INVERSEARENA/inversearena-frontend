@@ -154,10 +154,22 @@ export function invalidateContractCapability(
   contractId: string,
   reason: InvalidationReason = "upgrade_detected",
 ): void {
-  for (const kind of ["arena", "factory", "payout", "staking"] as const) {
-    cache.delete(cacheKey(kind, contractId));
+  invalidateContractCapabilities([contractId], reason);
+}
+
+/** Batch form of {@link invalidateContractCapability}; returns the ids processed once each. */
+export function invalidateContractCapabilities(
+  contractIds: readonly string[],
+  reason: InvalidationReason = "upgrade_detected",
+): string[] {
+  const unique = [...new Set(contractIds)];
+  for (const contractId of unique) {
+    for (const kind of ["arena", "factory", "payout", "staking"] as const) {
+      cache.delete(cacheKey(kind, contractId));
+    }
   }
-  contractMetadataCache.invalidateContract(contractId, reason);
+  contractMetadataCache.invalidateContracts(unique, reason);
+  return unique;
 }
 
 function cacheKey(kind: ContractKind, contractId: string): string {

@@ -10,7 +10,7 @@ The frontend parser owns typed Soroban-to-UI event conversion through a versione
 
 ## Transaction repository contract
 
-`TransactionRepository` is the persistence boundary. In-memory and Mongo implementations must preserve lookups by id, idempotency key, and payout id; uniqueness for payout id, idempotency key, and `(sourceAccount, nonce)`; bounded status listing; and monotonic nonce reservation. `backend/tests/transactionRepository.conformance.test.ts` exercises the shared contract against both adapters. Mongo remains authoritative in production; the in-memory adapter is for deterministic service tests.
+`TransactionRepository` is the persistence boundary. In-memory and Mongo implementations must preserve lookups by id, idempotency key, and payout id; uniqueness for payout id, idempotency key, and `(sourceAccount, nonce)`; bounded status listing; and monotonic nonce reservation. `backend/tests/unit/transactionRepository.conformance.test.ts` exercises the shared contract against both adapters. Mongo remains authoritative in production; the in-memory adapter is for deterministic service tests.
 
 ## Round resolution
 

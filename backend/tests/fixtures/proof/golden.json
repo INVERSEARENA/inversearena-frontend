@@ -1,0 +1,199 @@
+{
+  "roundProofBundle": {
+    "version": 1,
+    "roundId": "round-golden-1",
+    "arenaId": "arena-golden-1",
+    "roundNumber": 3,
+    "network": {
+      "passphrase": "Test SDF Network ; September 2015",
+      "arenaContractId": "CGOLDEN"
+    },
+    "playerChoices": [
+      {
+        "userId": "user-a",
+        "choice": "tails"
+      },
+      {
+        "userId": "user-b",
+        "choice": "tails"
+      },
+      {
+        "userId": "user-c",
+        "choice": "heads"
+      }
+    ],
+    "allActivePlayerIds": [
+      "user-a",
+      "user-b",
+      "user-c",
+      "user-d"
+    ],
+    "tally": {
+      "heads": 1,
+      "tails": 2,
+      "option3": 0
+    },
+    "eliminatedPlayers": [
+      "user-a",
+      "user-b",
+      "user-d"
+    ],
+    "survivors": [
+      "user-c"
+    ],
+    "generatedAt": "2026-02-01T00:00:00.000Z",
+    "checksum": "475e76d043b43bdff2a8aa8dcd84987d4014c15601f2753e059490e4e5beb955"
+  },
+  "proofBundle": {
+    "roundId": "round-golden-1",
+    "arenaId": "arena-golden-1",
+    "roundNumber": 3,
+    "bundleHash": "2516e05d3ab7041b11093168938adbb65d1a43687e1a90cc4525dfe5d99f64f2",
+    "generatedAt": "2026-02-01T00:00:00.000Z",
+    "state": "SETTLED",
+    "playerChoices": [
+      {
+        "userId": "user-c",
+        "choice": "heads",
+        "stake": 100,
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "choiceHash": "b2aa50b4eb29ec74b82392caea309c53b25eb1e05760b1d27c94515964600bac"
+      },
+      {
+        "userId": "user-a",
+        "choice": "tails",
+        "stake": {
+          "atomicAmount": "1000000000",
+          "asset": {
+            "code": "USDC"
+          }
+        },
+        "timestamp": "2026-01-02T03:05:00.000Z",
+        "choiceHash": "dc35ea222cbd0f8a0c26de54cdafeb78fa1959545bbc2c7d81b6555475eb1650"
+      },
+      {
+        "userId": "user-b",
+        "choice": "tails",
+        "stake": 100,
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "choiceHash": "ba1667777a890e765846bbb5ee5e093bbeb2c60e71ef92840ee89d0511945650"
+      }
+    ],
+    "oracleYield": 4.25,
+    "randomSeed": "seed-golden",
+    "resolution": {
+      "eliminatedPlayers": [
+        "user-b",
+        "user-a",
+        "user-d"
+      ],
+      "payouts": [
+        {
+          "userId": "user-c",
+          "amount": 300,
+          "reason": "WIN",
+          "transactionHash": "tx-golden"
+        }
+      ],
+      "poolBalances": {
+        "user-c": 300
+      }
+    },
+    "merkleRoot": "eb932d9046359284caa99b47e4fb6ff1cfabe39f5b3487da99bc042faeb00192",
+    "merkleProofs": {
+      "user-c": [
+        "dc35ea222cbd0f8a0c26de54cdafeb78fa1959545bbc2c7d81b6555475eb1650",
+        "e2fe7f0c2365df4efc75d1fb87a40519d9ae24901e975e0ba7d8f4720c12edee"
+      ],
+      "user-a": [
+        "b2aa50b4eb29ec74b82392caea309c53b25eb1e05760b1d27c94515964600bac",
+        "e2fe7f0c2365df4efc75d1fb87a40519d9ae24901e975e0ba7d8f4720c12edee"
+      ],
+      "user-b": [
+        "c52a38da8f9fa39f6bbd0786dd3c603c13367db5841162c0e07fdadc2a6d7b98"
+      ]
+    },
+    "timestamp": "2026-01-02T03:14:05.000Z"
+  },
+  "evidence": {
+    "user-c": {
+      "roundId": "round-golden-1",
+      "userId": "user-c",
+      "evidenceHash": "a6d28a5182ceb359b269fccbbf42327a38c1b41ff43a35b9b80b0a23b44d1d51",
+      "generatedAt": "2026-02-01T00:00:00.000Z",
+      "playerChoice": {
+        "userId": "user-c",
+        "choice": "heads",
+        "stake": 100,
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "choiceHash": "b2aa50b4eb29ec74b82392caea309c53b25eb1e05760b1d27c94515964600bac"
+      },
+      "wasEliminated": false,
+      "payout": {
+        "userId": "user-c",
+        "amount": 300,
+        "reason": "WIN",
+        "transactionHash": "tx-golden"
+      },
+      "merkleProof": [
+        "dc35ea222cbd0f8a0c26de54cdafeb78fa1959545bbc2c7d81b6555475eb1650",
+        "e2fe7f0c2365df4efc75d1fb87a40519d9ae24901e975e0ba7d8f4720c12edee"
+      ],
+      "merkleRoot": "eb932d9046359284caa99b47e4fb6ff1cfabe39f5b3487da99bc042faeb00192",
+      "roundState": "SETTLED",
+      "oracleYield": 4.25,
+      "totalPlayers": 3,
+      "eliminatedCount": 3
+    },
+    "user-a": {
+      "roundId": "round-golden-1",
+      "userId": "user-a",
+      "evidenceHash": "9424f209e638c35e771164a79269710e3b9a29271b549600d7a6414447a2ed92",
+      "generatedAt": "2026-02-01T00:00:00.000Z",
+      "playerChoice": {
+        "userId": "user-a",
+        "choice": "tails",
+        "stake": {
+          "atomicAmount": "1000000000",
+          "asset": {
+            "code": "USDC"
+          }
+        },
+        "timestamp": "2026-01-02T03:05:00.000Z",
+        "choiceHash": "dc35ea222cbd0f8a0c26de54cdafeb78fa1959545bbc2c7d81b6555475eb1650"
+      },
+      "wasEliminated": true,
+      "merkleProof": [
+        "b2aa50b4eb29ec74b82392caea309c53b25eb1e05760b1d27c94515964600bac",
+        "e2fe7f0c2365df4efc75d1fb87a40519d9ae24901e975e0ba7d8f4720c12edee"
+      ],
+      "merkleRoot": "eb932d9046359284caa99b47e4fb6ff1cfabe39f5b3487da99bc042faeb00192",
+      "roundState": "SETTLED",
+      "oracleYield": 4.25,
+      "totalPlayers": 3,
+      "eliminatedCount": 3
+    },
+    "user-b": {
+      "roundId": "round-golden-1",
+      "userId": "user-b",
+      "evidenceHash": "051873db5b235e4122af88c1386af904e2ba0821a14410ddb17de88ae6e02342",
+      "generatedAt": "2026-02-01T00:00:00.000Z",
+      "playerChoice": {
+        "userId": "user-b",
+        "choice": "tails",
+        "stake": 100,
+        "timestamp": "2026-01-02T03:04:05.000Z",
+        "choiceHash": "ba1667777a890e765846bbb5ee5e093bbeb2c60e71ef92840ee89d0511945650"
+      },
+      "wasEliminated": true,
+      "merkleProof": [
+        "c52a38da8f9fa39f6bbd0786dd3c603c13367db5841162c0e07fdadc2a6d7b98"
+      ],
+      "merkleRoot": "eb932d9046359284caa99b47e4fb6ff1cfabe39f5b3487da99bc042faeb00192",
+      "roundState": "SETTLED",
+      "oracleYield": 4.25,
+      "totalPlayers": 3,
+      "eliminatedCount": 3
+    }
+  }
+}

@@ -105,7 +105,7 @@ caller and every round transition, and is not a substitute for per-request dedup
 | Restart during work (process crash mid-request) | A row stuck in `in_progress` past the 10-minute staleness threshold is reclaimed by the next request with the same key, rather than blocking it forever. |
 | Network mismatch | Not modeled here — `submitOnChainResolve` already binds to a fixed `networkPassphrase`/`sorobanRpcUrl` from `StellarConfig` at construction time, unrelated to idempotency. |
 | Maximum-size input | Unaffected — `RoundInputSchema`'s existing bounds (`playerChoices`/`allActivePlayerIds` capped at 500 entries) are unchanged; the new `X-Idempotency-Key` header is regex-validated to 8–128 characters. |
-| Concurrent requests (same key, true race) | The `tryClaim` unique-constraint insert admits exactly one winner; the loser gets `409 IDEMPOTENCY_KEY_IN_PROGRESS`. Proven against a real Postgres instance in `test/integration/idempotentCommandRepository.test.ts` and `test/integration/roundLifecycleIdempotency.test.ts` (two genuinely concurrent HTTP requests via `Promise.all`), not just asserted in application logic. |
+| Concurrent requests (same key, true race) | The `tryClaim` unique-constraint insert admits exactly one winner; the loser gets `409 IDEMPOTENCY_KEY_IN_PROGRESS`. Proven against a real Postgres instance in `tests/integration/idempotentCommandRepository.test.ts` and `tests/integration/roundLifecycleIdempotency.test.ts` (two genuinely concurrent HTTP requests via `Promise.all`), not just asserted in application logic. |
 
 ## 6. Metrics and logging
 
