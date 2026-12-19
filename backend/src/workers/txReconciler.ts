@@ -1,10 +1,13 @@
 import { DelayedError, Worker, type Job } from "bullmq";
 import type { PaymentService } from "../services/paymentService";
 import {
+  RECONCILE_QUEUE,
   TX_CONFIRM_QUEUE,
+  deadLetterJob,
   withBullMqConsumerSpan,
   type ConfirmJobData,
 } from "../queues/txQueue";
+import { ReconcileJob, type ReconcileJobPayload } from "../queues/jobDefinition";
 import { logger } from "../utils/logger";
 import type { TransactionStateMachine } from "../services/transactionStateMachine";
 import { TransactionState } from "../domain/transactionState";
