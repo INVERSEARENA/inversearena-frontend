@@ -529,6 +529,71 @@
       "source": "RESOLUTION_COMPLETE.md",
       "target": "backend/src/services/asyncProofEvidenceService.ts",
       "reason": "Historical record of the layout before #1940 moved proof code to backend/src/proof/."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "ACCEPTANCE_CRITERIA_VERIFICATION.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "docs/CONFIGURE_ARENA_TESTS.rs",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "IMPLEMENTATION_NOTES.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "IMPLEMENTATION_NOTES_PGBOUNCER.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "IMPLEMENTATION_NOTES_PROOF.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "PR_DESCRIPTION_1775_UPDATED.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "CONFLICT_RESOLUTION_SUMMARY.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "RESOLUTION_COMPLETE.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "IMPLEMENTATION_NOTES_PUSH.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "REFERRAL_IMPLEMENTATION_SUMMARY.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "contract/extract.js",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "contract/CONTRACTS.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": ".next/",
+      "reason": "Build output directory named as an example; never committed."
     }
   ]
 }
