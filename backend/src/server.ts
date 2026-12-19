@@ -18,6 +18,7 @@ import { ArenaBackfillWorker } from "./workers/arenaBackfillWorker";
 import { RetentionWorker } from "./workers/retentionWorker";
 import { JackpotAwardWorker } from "./workers/jackpotAwardWorker";
 import { VaultShortfallWorker } from "./workers/vaultShortfallWorker";
+import { WindDownKeeper } from "./services/windDownKeeper";
 import {
   createReserveStateReaderFromEnv,
   createVaultSolvencySnapshotProviderFromEnv,
@@ -214,6 +215,17 @@ async function main() {
     vaultSolvencySnapshots ? new VaultShortfallWorker(vaultSolvencySnapshots, reserveStateReader ?? undefined) : null;
   vaultShortfallWorker?.start();
 
+  // #1973: wind down live arenas whose vault, oracle or token was disabled.
+  // Needs the keeper key; without it the console still lists affected arenas.
+  const windDownKeeper = env.ARENA_ADMIN_SECRET ? new WindDownKeeper(prisma) : null;
+  const windDownTimer = windDownKeeper
+    ? setInterval(
+        () => void windDownKeeper.runOnce().catch((err) => logger.error({ err }, "wind-down scan failed")),
+        Number(env.WIND_DOWN_KEEPER_INTERVAL_MS ?? 60_000),
+      )
+    : null;
+  windDownTimer?.unref?.();
+
   // #1896: throws at boot if EMAIL_PROVIDER is set but incomplete.
   const emailRuntime = getEmailRuntime(prisma);
   const emailWorker = emailRuntime ? await startEmailWorker(prisma, emailRuntime) : null;
@@ -250,6 +262,7 @@ async function main() {
           closeSharedXdrDecodePool(), // #1834: drain XDR decode worker pool
         ]);
         clearInterval(jackpotAwardTimer);
+        if (windDownTimer) clearInterval(windDownTimer);
         vaultShortfallWorker?.stop();
         stopEventLoopMonitoring(); // #1834: stop event loop monitoring
       },

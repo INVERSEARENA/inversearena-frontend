@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { prisma as defaultPrisma } from "../../db/prisma";
 import { consumeRateLimitKeys, getRateLimiter, getRoutePolicy } from "@inversearena/rate-limit";
 import { redis } from "../../cache/redisClient";
 import { createEmailQueue, type EmailJobPayload } from "../../queues/emailQueue";
@@ -27,7 +28,7 @@ async function limitVerification(keys: string[]): Promise<number | null> {
 let runtime: EmailRuntime | null | undefined;
 
 /** This process's email setup, created on first use. Null when not configured. */
-export function getEmailRuntime(prisma: PrismaClient): EmailRuntime | null {
+export function getEmailRuntime(prisma: PrismaClient = defaultPrisma): EmailRuntime | null {
   if (runtime !== undefined) return runtime;
   const config = emailConfigFromEnv();
   if (!config) return (runtime = null);

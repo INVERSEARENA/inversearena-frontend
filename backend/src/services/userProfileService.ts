@@ -454,3 +454,7 @@ export async function updateUserPrivacySettings(
     hideFromSearch: current.hideFromSearch,
   };
 }
+
+/** `getPublicUserProfile` against the shared client, for callers outside the service layer. */
+export const lookupPublicUserProfile = (aliasOrAddress: string): Promise<PublicPlayerProfile> =>
+  getPublicUserProfile(defaultPrisma, aliasOrAddress);

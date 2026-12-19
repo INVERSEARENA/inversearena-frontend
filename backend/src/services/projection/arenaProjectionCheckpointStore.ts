@@ -11,7 +11,7 @@
  * decide replay batching — that's `arenaProjectionReplay.ts`.
  */
 
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { ArenaProjectionCheckpointStatus, type Prisma, type PrismaClient } from "@prisma/client";
 import { createHash, randomUUID } from "crypto";
 import {
   compactArenaProjectionState,
@@ -22,11 +22,7 @@ import {
 } from "./arenaProjectionFold";
 import { OutboxStore } from "../outbox/outboxStore";
 
-export type ArenaProjectionCheckpointStatus =
-  | "idle"
-  | "replaying"
-  | "caught_up"
-  | "failed";
+export { ArenaProjectionCheckpointStatus };
 
 export interface ArenaProjectionCheckpointRecord {
   arenaId: string;
@@ -192,7 +188,7 @@ export class ArenaProjectionCheckpointStore {
       network: row.network,
       lastLedgerSequence: row.lastLedgerSequence,
       projectionState,
-      status: row.status as ArenaProjectionCheckpointStatus,
+      status: row.status,
       lastError: row.lastError,
       leaseOwner: row.leaseOwner,
       leaseExpiresAt: row.leaseExpiresAt,
@@ -256,7 +252,7 @@ export class ArenaProjectionCheckpointStore {
   async markFailed(arenaId: string, network: string, lastError: string): Promise<void> {
     await this.prisma.arenaProjectionCheckpoint.updateMany({
       where: { arenaId, network },
-      data: { status: "failed", lastError },
+      data: { status: ArenaProjectionCheckpointStatus.failed, lastError },
     });
   }
 
@@ -283,7 +279,7 @@ export class ArenaProjectionCheckpointStore {
         network,
         OR: [{ leaseOwner: null }, { leaseExpiresAt: { lt: now } }],
       },
-      data: { leaseOwner, leaseExpiresAt: expiresAt, status: "replaying" },
+      data: { leaseOwner, leaseExpiresAt: expiresAt, status: ArenaProjectionCheckpointStatus.replaying },
     });
 
     if (claimed.count > 0) return leaseOwner;
@@ -306,7 +302,7 @@ export class ArenaProjectionCheckpointStore {
             // checkpoint" (see NEVER_CHECKPOINTED_SENTINEL).
             lastLedgerSequence: NEVER_CHECKPOINTED_SENTINEL,
             projectionState: initialArenaProjection(arenaId) as unknown as Prisma.InputJsonValue,
-            status: "replaying",
+            status: ArenaProjectionCheckpointStatus.replaying,
             leaseOwner,
             leaseExpiresAt: expiresAt,
           },

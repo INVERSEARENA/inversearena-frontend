@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { prisma as defaultPrisma } from "../db/prisma";
 
 /**
  * The Postgres `users.id` of a wallet. Access tokens carry the Mongo user id,
@@ -25,3 +26,7 @@ export async function findPostgresUserId(
   const user = await prisma.user.findUnique({ where: { walletAddress }, select: { id: true } });
   return user?.id ?? null;
 }
+
+/** `ensurePostgresUserId` against the shared client, for callers outside the service layer. */
+export const resolvePostgresUserId = (walletAddress: string): Promise<string> =>
+  ensurePostgresUserId(defaultPrisma, walletAddress);

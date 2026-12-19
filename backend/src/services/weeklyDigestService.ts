@@ -12,7 +12,7 @@
  * and accounts for user timezones.
  */
 
-import type { PrismaClient } from "@prisma/client";
+import { NotificationDeliveryStatus, type PrismaClient } from "@prisma/client";
 import type { Prisma } from "@prisma/client";
 import { logger } from "../utils/logger";
 import { NotificationPreferencesService } from "./notificationPreferencesService";
@@ -262,7 +262,7 @@ export class WeeklyDigestService {
           userId: digest.userId,
           type: "round", // mapped or type
           channel: "in_app",
-          status: "delivered",
+          status: NotificationDeliveryStatus.delivered,
           dedupeKey,
           sentAt: new Date(),
         },

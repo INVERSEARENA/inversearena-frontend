@@ -1,5 +1,5 @@
 import { prisma } from "../db/prisma";
-import type { ArenaMessage, MessageReport } from "@prisma/client";
+import { ArenaMessageStatus, ArenaMessageType, type ArenaMessage, type MessageReport } from "@prisma/client";
 import {
   consumeRateLimitKeys,
   getRateLimiter,
@@ -14,7 +14,7 @@ export interface ArenaChatLimiter {
   consume(input: {
     arenaId: string;
     userId: string;
-    messageType: "chat" | "reaction";
+    messageType: ArenaMessageType;
   }): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
 }
 
@@ -39,11 +39,11 @@ function createDefaultLimiter(): ArenaChatLimiter {
     async consume({ arenaId, userId, messageType }) {
       // Reactions can be budgeted separately in policy config via env overrides.
       const userPolicy: RateLimitPolicyConfig =
-        messageType === "reaction"
+        messageType === ArenaMessageType.reaction
           ? { ...getRoutePolicy("ARENA_CHAT_USER"), keyPrefix: `${getRoutePolicy("ARENA_CHAT_USER").keyPrefix}:reaction` }
           : getRoutePolicy("ARENA_CHAT_USER");
       const arenaPolicy: RateLimitPolicyConfig =
-        messageType === "reaction"
+        messageType === ArenaMessageType.reaction
           ? { ...getRoutePolicy("ARENA_CHAT_ARENA"), keyPrefix: `${getRoutePolicy("ARENA_CHAT_ARENA").keyPrefix}:reaction` }
           : getRoutePolicy("ARENA_CHAT_ARENA");
 
@@ -92,7 +92,7 @@ export class ArenaMessageService {
     arenaId: string,
     userId: string,
     content: string,
-    messageType: "chat" | "reaction" = "chat",
+    messageType: ArenaMessageType = ArenaMessageType.chat,
   ): Promise<ArenaMessage | null> {
     // Rejected before consuming budget (banned/blocked participants should not drain limits).
     // NOTE: arena-level ban model is not present in this schema snapshot; this hook is the enforcement point.
@@ -110,14 +110,14 @@ export class ArenaMessageService {
     }
 
     // Validation
-    const maxLength = messageType === "reaction" ? REACTION_MAX_LENGTH : MESSAGE_MAX_LENGTH;
+    const maxLength = messageType === ArenaMessageType.reaction ? REACTION_MAX_LENGTH : MESSAGE_MAX_LENGTH;
     if (content.length > maxLength) {
       throw new Error(`Message exceeds maximum length of ${maxLength}`);
     }
 
     // Profanity filtering
     const filter = this.getProfanityFilter();
-    const filteredContent = messageType === "chat" ? filter(content) : content;
+    const filteredContent = messageType === ArenaMessageType.chat ? filter(content) : content;
 
     return prisma.arenaMessage.create({
       data: {
@@ -125,7 +125,7 @@ export class ArenaMessageService {
         userId,
         content: filteredContent,
         messageType,
-        status: "active",
+        status: ArenaMessageStatus.active,
       },
     });
   }
@@ -137,17 +137,26 @@ export class ArenaMessageService {
     return prisma.arenaMessage.findMany({
       where: {
         arenaId,
-        status: { in: ["active"] },
+        status: ArenaMessageStatus.active,
       },
       orderBy: { createdAt: "desc" },
       take: limit,
     });
   }
 
+  /** The author of a message, or null when it does not exist. */
+  async getMessageAuthor(messageId: string): Promise<string | null> {
+    const message = await prisma.arenaMessage.findUnique({
+      where: { id: messageId },
+      select: { userId: true },
+    });
+    return message?.userId ?? null;
+  }
+
   async muteMessage(messageId: string): Promise<ArenaMessage> {
     return prisma.arenaMessage.update({
       where: { id: messageId },
-      data: { status: "muted" },
+      data: { status: ArenaMessageStatus.muted },
     });
   }
 

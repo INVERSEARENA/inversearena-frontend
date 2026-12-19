@@ -51,7 +51,7 @@ jobs:
         working-directory: ./backend
         run: |
           pnpm run lint
-          node --test scripts/check-env-access.test.mjs
+          node --test scripts/check-env-access.test.mjs scripts/check-no-prisma-in-routes.test.mjs
 
       - name: Check Stellar SDK major alignment (#1840)
         run: node scripts/check-sdk-alignment.mjs
