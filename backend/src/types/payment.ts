@@ -33,6 +33,11 @@ export interface TransactionRecord {
   createdAt: Date;
   updatedAt: Date;
   confirmedAt?: Date | null;
+  confirmedLedger?: number | null;
+  resultMetaXdr?: string | null;
+  resubmissionEligible?: boolean;
+  maxTimeUnix?: number | null;
+  maxLedger?: number | null;
   replacesTransactionId?: string | null;
   replacedByTransactionId?: string | null;
   /** Admin API key id or user id that created this payout (null for legacy rows). */
