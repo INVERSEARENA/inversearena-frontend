@@ -1,57 +1,20 @@
 import { randomBytes, randomUUID } from "crypto";
 import { createHash } from "crypto";
-import jwt from "jsonwebtoken";
 import { Keypair, Transaction } from "@stellar/stellar-sdk";
 import { NonceModel } from "../repositories/mongoModels";
 import { UserModel } from "../repositories/mongoModels";
 import { RefreshTokenModel, generateFamilyId } from "../repositories/mongoModels";
 import { SessionStore, sessionStore as defaultSessionStore } from "../cache/sessionStore";
 import type { AuthUser, DeviceMetadata, JwtPayload, SessionView, TokenPair } from "../types/auth";
-import { getKeyring, recordVerification, verificationCandidates, type SecretKeyring } from "../config/secretKeyring";
 import { getStellarConfig } from "../config/stellarConfig";
 import { env } from "../config/env";
+import { signToken, TokenVerificationError, verifyToken } from "./tokenService";
 
 const NONCE_PREFIX = "Sign this message to authenticate with InverseArena:\n";
 /** Must stay in sync with the frontend challenge builder (session/challenge.ts). */
 const CHALLENGE_DATA_KEY = "inversearena_auth_challenge";
 
 const PUBLIC_KEY_REGEX = /^G[A-Z2-7]{55}$/;
-
-function getJwtKeyring(): SecretKeyring {
-  const keyring = getKeyring("jwt");
-  if (!keyring) throw new Error("JWT_SECRET must be set and at least 32 characters");
-  return keyring;
-}
-
-/**
- * Verify a JWT against the rotation keyring (#1456). The `kid` header selects
- * exactly one key; an unknown or retired kid is rejected without trying other
- * keys. Tokens minted before kids existed (no header) are checked against the
- * current key and, during an overlap window, the previous one.
- */
-function verifyJwt(token: string): JwtPayload {
-  const keyring = getJwtKeyring();
-  const decoded = jwt.decode(token, { complete: true });
-  const rawKid = decoded && typeof decoded === "object" ? decoded.header?.kid : undefined;
-  const kid = typeof rawKid === "string" ? rawKid : undefined;
-  const candidates = verificationCandidates(keyring, kid);
-  if (candidates.length === 0) {
-    recordVerification("jwt", "unknown_kid", "none", kid);
-    throw new Error("Unknown JWT key id");
-  }
-  for (const key of candidates) {
-    try {
-      const payload = jwt.verify(token, key.secret, { algorithms: ["HS256"] }) as JwtPayload;
-      recordVerification("jwt", "accepted", key.slot, kid);
-      return payload;
-    } catch (err) {
-      // Expiry is only reported after the signature checked out: stop here.
-      if (err instanceof jwt.TokenExpiredError) throw err;
-    }
-  }
-  recordVerification("jwt", "bad_signature", "none", kid);
-  throw new Error("Invalid JWT signature");
-}
 
 function nonceTtlSeconds(): number {
   const val = Number(env.NONCE_TTL_SECONDS);
@@ -247,8 +210,14 @@ export class AuthService {
   async refreshTokens(refreshToken: string): Promise<TokenPair> {
     let payload: JwtPayload;
     try {
-      payload = verifyJwt(refreshToken);
-    } catch {
+      // Compatibility window (#1966): accept legacy refresh tokens issued
+      // before purpose-scoped keys/audiences rolled out, until they expire.
+      payload = verifyToken<JwtPayload>("refresh", refreshToken, { allowLegacy: true });
+    } catch (error) {
+      if (error instanceof TokenVerificationError && error.reason === "wrong_purpose") {
+        const err = Object.assign(new Error("Token is not a refresh token"), { status: 401 });
+        throw err;
+      }
       const err = Object.assign(new Error("Invalid or expired refresh token"), { status: 401 });
       throw err;
     }
@@ -409,8 +378,12 @@ export class AuthService {
   async verifyAccessToken(token: string): Promise<JwtPayload> {
     let payload: JwtPayload;
     try {
-      payload = verifyJwt(token);
-    } catch {
+      payload = verifyToken<JwtPayload>("access", token);
+    } catch (error) {
+      if (error instanceof TokenVerificationError && error.reason === "wrong_purpose") {
+        const err = Object.assign(new Error("Token is not an access token"), { status: 401 });
+        throw err;
+      }
       const err = Object.assign(new Error("Invalid or expired access token"), { status: 401 });
       throw err;
     }
@@ -437,9 +410,6 @@ export class AuthService {
     existingFamilyId?: string,
     device?: DeviceMetadata
   ): Promise<TokenPair> {
-    // New tokens are always signed with the current key and carry its kid.
-    const { current } = getJwtKeyring();
-    const signOptions = { algorithm: "HS256" as const, keyid: current.kid };
     const accessTtl = accessTokenTtlSeconds();
     const refreshTtl = refreshTokenTtlSeconds();
     const accessJti = randomUUID();
@@ -458,8 +428,8 @@ export class AuthService {
       jti: refreshJti,
     };
 
-    const accessToken = jwt.sign(accessPayload, current.secret, { ...signOptions, expiresIn: accessTtl });
-    const refreshToken = jwt.sign(refreshPayload, current.secret, { ...signOptions, expiresIn: refreshTtl });
+    const accessToken = signToken("access", accessPayload, { expiresIn: accessTtl });
+    const refreshToken = signToken("refresh", refreshPayload, { expiresIn: refreshTtl });
 
     // Persist the refresh token (hashed) for the family-based rotation
     // checks in `refreshTokens`. The DB is the durable record; Redis is the

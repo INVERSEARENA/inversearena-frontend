@@ -11,6 +11,33 @@ export const walletAuthEnvVars = {
     schema: z.string().min(32, "must be at least 32 characters"),
   },
   ...rotation("JWT_SECRET", "Wallet auth (JWT)"),
+  JWT_ACCESS_SECRET: {
+    section: "Wallet auth (JWT)",
+    description: "Optional dedicated signing secret for access tokens (at least 32 chars). Derived via HKDF from JWT_SECRET when unset.",
+    secret: true,
+    schema: z.string().min(32, "must be at least 32 characters"),
+  },
+  ...rotation("JWT_ACCESS_SECRET", "Wallet auth (JWT)"),
+  JWT_REFRESH_SECRET: {
+    section: "Wallet auth (JWT)",
+    description: "Optional dedicated signing secret for refresh tokens (at least 32 chars). Derived via HKDF from JWT_SECRET when unset.",
+    secret: true,
+    schema: z.string().min(32, "must be at least 32 characters"),
+  },
+  ...rotation("JWT_REFRESH_SECRET", "Wallet auth (JWT)"),
+  JWT_SERVER_TIME_SECRET: {
+    section: "Wallet auth (JWT)",
+    description: "Optional dedicated signing secret for signed server-time tokens (at least 32 chars). Derived via HKDF from JWT_SECRET when unset.",
+    secret: true,
+    schema: z.string().min(32, "must be at least 32 characters"),
+  },
+  ...rotation("JWT_SERVER_TIME_SECRET", "Wallet auth (JWT)"),
+  JWT_CLOCK_TOLERANCE_SECONDS: {
+    section: "Wallet auth (JWT)",
+    description: "Shared clock-skew tolerance in seconds applied to JWT verification across all token purposes.",
+    default: "5",
+    schema: int(0),
+  },
   JWT_ACCESS_EXPIRES_IN: {
     section: "Wallet auth (JWT)",
     description: "Access token lifetime in seconds.",

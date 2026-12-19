@@ -46,7 +46,7 @@ export function assertSecretRotationReadiness(
   env: Record<string, string | undefined> = processEnv,
   now: Date = new Date(),
 ): RotationReadiness[] {
-  const purposes: SecretPurpose[] = ["jwt", "webhook"];
+  const purposes: SecretPurpose[] = ["jwt", "jwt_access", "jwt_refresh", "jwt_server_time", "webhook"];
   const reports = purposes.map((purpose) => checkRotationReadiness(purpose, env, now));
   for (const report of reports) {
     const { errors, warnings, ...state } = report;

@@ -12,11 +12,13 @@ import {
   MAX_OVERLAP_MS,
   SecretConfigError,
   checkRotationReadiness,
+  deriveSubkeySecret,
   fingerprintKid,
   getKeyring,
   loadKeyring,
   verificationCandidates,
 } from "../../src/config/secretKeyring";
+import { TOKEN_ISSUER, TOKEN_PURPOSE_POLICY } from "../../src/services/tokenService";
 import { assertSecretRotationReadiness } from "../../src/config/validate";
 import { errorHandler } from "../../src/middleware/errorHandler";
 import { verifyWebhookSignature, WEBHOOK_KEY_ID_HEADER } from "../../src/middleware/verifyWebhook";
@@ -83,7 +85,7 @@ describe("checkRotationReadiness", () => {
 
   it("assertSecretRotationReadiness aggregates errors across purposes", () => {
     expect(() => assertSecretRotationReadiness({ JWT_SECRET: CURRENT, ORACLE_WEBHOOK_SECRET_PREVIOUS: PREVIOUS }, NOW)).toThrow(/ORACLE_WEBHOOK_SECRET_PREVIOUS is set/);
-    expect(assertSecretRotationReadiness({ JWT_SECRET: CURRENT }, NOW).map((r) => r.state)).toEqual(["stable", "stable"]);
+    expect(assertSecretRotationReadiness({ JWT_SECRET: CURRENT }, NOW).map((r) => r.state)).toEqual(["stable", "stable", "stable", "stable", "stable"]);
   });
 });
 
@@ -131,30 +133,39 @@ describe("AuthService JWT rotation", () => {
     Object.assign(process.env, ORIGINAL);
   });
 
+  const signAccess = (masterSecret: string, keyid?: string) =>
+    jwt.sign(claims, deriveSubkeySecret(masterSecret, "jwt_access"), {
+      algorithm: "HS256",
+      audience: TOKEN_PURPOSE_POLICY.access.audience,
+      issuer: TOKEN_ISSUER,
+      header: { alg: "HS256", typ: TOKEN_PURPOSE_POLICY.access.typ },
+      ...(keyid !== undefined ? { keyid } : {}),
+    });
+
   it("accepts tokens signed with the current and the previous key", async () => {
-    await expect(service.verifyAccessToken(jwt.sign(claims, CURRENT, { keyid: "k2" }))).resolves.toMatchObject({ sub: "u1" });
-    await expect(service.verifyAccessToken(jwt.sign(claims, PREVIOUS, { keyid: "k1" }))).resolves.toMatchObject({ sub: "u1" });
+    await expect(service.verifyAccessToken(signAccess(CURRENT, "k2"))).resolves.toMatchObject({ sub: "u1" });
+    await expect(service.verifyAccessToken(signAccess(PREVIOUS, "k1"))).resolves.toMatchObject({ sub: "u1" });
   });
 
   it("accepts legacy kid-less tokens from either key during the overlap", async () => {
-    await expect(service.verifyAccessToken(jwt.sign(claims, PREVIOUS))).resolves.toMatchObject({ sub: "u1" });
+    await expect(service.verifyAccessToken(signAccess(PREVIOUS))).resolves.toMatchObject({ sub: "u1" });
   });
 
   it("rejects an unknown kid even when the signature matches a live key", async () => {
-    await expect(service.verifyAccessToken(jwt.sign(claims, CURRENT, { keyid: "k-unknown" }))).rejects.toMatchObject({ status: 401 });
+    await expect(service.verifyAccessToken(signAccess(CURRENT, "k-unknown"))).rejects.toMatchObject({ status: 401 });
     const metrics = await register.getSingleMetricAsString("inversearena_secret_key_verifications_total");
-    expect(metrics).toContain('purpose="jwt",slot="none",outcome="unknown_kid"');
+    expect(metrics).toContain('purpose="jwt_access",slot="none",outcome="unknown_kid"');
   });
 
   it("rejects a token whose kid names one key but is signed with another", async () => {
-    await expect(service.verifyAccessToken(jwt.sign(claims, PREVIOUS, { keyid: "k2" }))).rejects.toMatchObject({ status: 401 });
-    await expect(service.verifyAccessToken(jwt.sign(claims, ROGUE))).rejects.toMatchObject({ status: 401 });
+    await expect(service.verifyAccessToken(signAccess(PREVIOUS, "k2"))).rejects.toMatchObject({ status: 401 });
+    await expect(service.verifyAccessToken(signAccess(ROGUE))).rejects.toMatchObject({ status: 401 });
   });
 
   it("rejects the previous key once the window has closed", async () => {
     rotateTo({ JWT_SECRET: CURRENT, JWT_SECRET_KID: "k2", JWT_SECRET_PREVIOUS: PREVIOUS, JWT_SECRET_PREVIOUS_KID: "k1", JWT_SECRET_PREVIOUS_EXPIRES_AT: new Date(Date.now() - 1000).toISOString() });
-    await expect(service.verifyAccessToken(jwt.sign(claims, PREVIOUS, { keyid: "k1" }))).rejects.toMatchObject({ status: 401 });
-    await expect(service.verifyAccessToken(jwt.sign(claims, PREVIOUS))).rejects.toMatchObject({ status: 401 });
+    await expect(service.verifyAccessToken(signAccess(PREVIOUS, "k1"))).rejects.toMatchObject({ status: 401 });
+    await expect(service.verifyAccessToken(signAccess(PREVIOUS))).rejects.toMatchObject({ status: 401 });
   });
 
   it("rejects the 'none' algorithm", async () => {
@@ -166,7 +177,7 @@ describe("AuthService JWT rotation", () => {
     const before = getKeyring("jwt")!.current.kid;
     rotateTo({ JWT_SECRET: ROGUE });
     expect(getKeyring("jwt")!.current.kid).not.toBe(before);
-    await expect(service.verifyAccessToken(jwt.sign(claims, CURRENT, { keyid: "k2" }))).rejects.toMatchObject({ status: 401 });
+    await expect(service.verifyAccessToken(signAccess(CURRENT, "k2"))).rejects.toMatchObject({ status: 401 });
   });
 });
 

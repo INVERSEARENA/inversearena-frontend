@@ -1,6 +1,7 @@
 import { test, mock, afterEach, beforeEach } from "node:test";
 import assert from "node:assert";
 import jwt from "jsonwebtoken";
+import { signToken, verifyToken } from "../../src/services/tokenService";
 import { Keypair } from "@stellar/stellar-sdk";
 import { AuthService } from "../../src/services/authService";
 import { NonceModel } from "../../src/db/models/nonce.model";
@@ -188,7 +189,7 @@ test("AuthService.refreshTokens: valid token with rotation", async () => {
   assert.ok(result.accessToken);
   assert.ok(result.refreshToken);
 
-  const decodedAccess = jwt.verify(result.accessToken, secret) as any;
+  const decodedAccess = verifyToken("access", result.accessToken) as any;
   assert.strictEqual(decodedAccess.sub, userId);
   assert.strictEqual(decodedAccess.type, "access");
   assert.ok(decodedAccess.jti, "rotated access token must include a jti");
@@ -347,10 +348,9 @@ test("AuthService.revokeAllSessions: wipes every JTI for a wallet", async () => 
 });
 
 test("AuthService.verifyAccessToken: valid token with active JTI", async () => {
-  const secret = process.env.JWT_SECRET!;
   const jti = "access-jti-valid";
   const payload = { sub: "user-id", wallet: VALID_ADDRESS, type: "access", jti };
-  const token = jwt.sign(payload, secret);
+  const token = signToken("access", payload);
   await sessions.addSession(VALID_ADDRESS, jti, 900);
 
   const result = await authService.verifyAccessToken(token);
@@ -361,10 +361,9 @@ test("AuthService.verifyAccessToken: valid token with active JTI", async () => {
 });
 
 test("AuthService.verifyAccessToken: rejects token with revoked JTI", async () => {
-  const secret = process.env.JWT_SECRET!;
   const jti = "access-jti-revoked";
   const payload = { sub: "user-id", wallet: VALID_ADDRESS, type: "access", jti };
-  const token = jwt.sign(payload, secret);
+  const token = signToken("access", payload);
   // JTI never registered, or removed by logout — middleware must reject.
 
   await assert.rejects(
