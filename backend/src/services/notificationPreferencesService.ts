@@ -5,7 +5,7 @@
  * Ensures round and payout notices honor per-channel opt-in and deduplicate delivery.
  */
 
-import type { PrismaClient, NotificationPreference } from "@prisma/client";
+import { NotificationDeliveryStatus, type PrismaClient, type NotificationPreference } from "@prisma/client";
 import { prisma as defaultPrisma } from "../db/prisma";
 
 export type NotificationPreferenceType = "round" | "payout" | "elimination" | "rematch" | "digest";
@@ -66,7 +66,7 @@ export interface DeliveryRecord {
   userId: string;
   type: NotificationPreferenceType;
   channel: "email" | "push" | "in_app";
-  status: "pending" | "sent" | "delivered" | "failed";
+  status: NotificationDeliveryStatus;
   dedupeKey: string;
   createdAt: Date;
   sentAt?: Date;
@@ -204,7 +204,7 @@ export class NotificationPreferencesService {
         userId,
         dedupeKey,
         channel,
-        status: { in: ["sent", "delivered"] },
+        status: { in: [NotificationDeliveryStatus.sent, NotificationDeliveryStatus.delivered] },
       },
       select: { id: true },
     });
@@ -227,16 +227,16 @@ export class NotificationPreferencesService {
         userId,
         dedupeKey,
         channel,
-        status: { in: ["pending", "failed", "sent", "delivered"] },
+        status: { in: Object.values(NotificationDeliveryStatus) },
       },
       orderBy: { createdAt: "desc" },
     });
 
     if (existing) {
-      if (existing.status === "failed") {
+      if (existing.status === NotificationDeliveryStatus.failed) {
         await this.prisma.notificationDelivery.update({
           where: { id: existing.id },
-          data: { status: "pending", error: null, sentAt: null },
+          data: { status: NotificationDeliveryStatus.pending, error: null, sentAt: null },
         });
       }
       return existing.id;
@@ -249,7 +249,7 @@ export class NotificationPreferencesService {
         type,
         channel,
         dedupeKey,
-        status: "pending",
+        status: NotificationDeliveryStatus.pending,
       },
     });
 
@@ -263,7 +263,7 @@ export class NotificationPreferencesService {
     await this.prisma.notificationDelivery.update({
       where: { id: deliveryId },
       data: {
-        status: "sent",
+        status: NotificationDeliveryStatus.sent,
         sentAt: new Date(),
       },
     });
@@ -276,7 +276,7 @@ export class NotificationPreferencesService {
     await this.prisma.notificationDelivery.update({
       where: { id: deliveryId },
       data: {
-        status: "failed",
+        status: NotificationDeliveryStatus.failed,
         error,
       },
     });
@@ -290,8 +290,8 @@ export class NotificationPreferencesService {
     error: string,
   ): Promise<void> {
     await this.prisma.notificationDelivery.updateMany({
-      where: { userId, dedupeKey, channel, status: "pending" },
-      data: { status: "failed", error },
+      where: { userId, dedupeKey, channel, status: NotificationDeliveryStatus.pending },
+      data: { status: NotificationDeliveryStatus.failed, error },
     });
   }
 
@@ -316,7 +316,7 @@ export class NotificationPreferencesService {
       userId: d.userId,
       type: d.type as NotificationPreferenceType,
       channel: d.channel as "email" | "push" | "in_app",
-      status: d.status as "pending" | "sent" | "delivered" | "failed",
+      status: d.status,
       dedupeKey: d.dedupeKey,
       createdAt: d.createdAt,
       ...(d.sentAt != null ? { sentAt: d.sentAt } : {}),
@@ -340,7 +340,7 @@ export class NotificationPreferencesService {
     };
 
     if (unreadOnly) {
-      where.status = { not: "delivered" };
+      where.status = { not: NotificationDeliveryStatus.delivered };
     }
 
     const notifications = await this.prisma.notificationDelivery.findMany({
@@ -354,7 +354,7 @@ export class NotificationPreferencesService {
       where: {
         userId,
         channel: "in_app",
-        ...(unreadOnly && { status: { not: "delivered" } }),
+        ...(unreadOnly && { status: { not: NotificationDeliveryStatus.delivered } }),
       },
     });
 
@@ -363,7 +363,7 @@ export class NotificationPreferencesService {
         id: n.id,
         type: n.type,
         message: `${n.type.charAt(0).toUpperCase() + n.type.slice(1)} notification`,
-        isRead: n.status === "delivered",
+        isRead: n.status === NotificationDeliveryStatus.delivered,
         createdAt: n.createdAt.toISOString(),
       })),
       total,
@@ -387,7 +387,7 @@ export class NotificationPreferencesService {
 
     await this.prisma.notificationDelivery.update({
       where: { id: notificationId },
-      data: { status: "delivered" },
+      data: { status: NotificationDeliveryStatus.delivered },
     });
 
     return true;
