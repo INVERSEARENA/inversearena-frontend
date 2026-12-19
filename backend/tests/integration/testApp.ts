@@ -8,7 +8,7 @@ import { RetentionWorker } from "../../src/workers/retentionWorker";
 import { AdminService } from "../../src/services/adminService";
 import { AuthService } from "../../src/services/authService";
 import { RoundService } from "../../src/services/roundService";
-import { RoundProofBundleService } from "../../src/services/roundProofBundleService";
+import { RoundProofBundleService } from "../../src/proof/roundProofBundleService";
 import { MongoTransactionRepository } from "../../src/repositories/mongoTransactionRepository";
 import { InMemoryTransactionIntentRepository } from "../../src/repositories/inMemoryTransactionIntentRepository";
 import { TransactionIntentService } from "../../src/services/transactionIntentService";

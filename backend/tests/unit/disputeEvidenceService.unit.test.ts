@@ -3,12 +3,12 @@ import {
   EvidenceNotParticipantError,
   EvidenceArenaNotFoundError,
   EvidenceRoundNotFoundError,
-} from '../../src/services/disputeEvidenceService';
-import { RoundProofBundleUnavailableError, RoundNotResolvedError } from '../../src/services/roundProofBundleService';
+} from '../../src/proof/disputeEvidenceService';
+import { RoundProofBundleUnavailableError, RoundNotResolvedError } from '../../src/proof/roundProofBundleService';
 import { Money } from '../../src/types/money';
 import { verifyEvidencePackage } from '../../src/utils/evidenceChecksum';
 import type { CommitReceipt, RoundProofBundle } from '../../src/types/round';
-import type { ArenaRefundRecovery } from '../../src/services/disputeEvidenceService';
+import type { ArenaRefundRecovery } from '../../src/proof/disputeEvidenceService';
 
 const ARENA_ID = 'arena-1';
 const ROUND_NUMBER = 3;

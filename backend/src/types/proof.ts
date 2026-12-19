@@ -27,9 +27,11 @@ export interface ProofBundle {
   merkleProofs: Record<string, string[]>; // userId => proof path
   
   // Metadata
-  blockHeight?: number;
+  blockHeight?: number | undefined;
   timestamp: Date;
   signature?: string;
+  /** Absent on artifacts stored before the field existed (format 1). */
+  formatVersion?: number;
 }
 
 export interface PlayerChoiceProof {
@@ -44,7 +46,7 @@ export interface PayoutProof {
   userId: string;
   amount: number;
   reason: 'WIN' | 'SURVIVAL' | 'REFUND';
-  transactionHash?: string;
+  transactionHash?: string | undefined;
 }
 
 export interface DisputeEvidence {
@@ -56,7 +58,7 @@ export interface DisputeEvidence {
   // Player-specific data
   playerChoice: PlayerChoiceProof;
   wasEliminated: boolean;
-  payout?: PayoutProof;
+  payout?: PayoutProof | undefined;
   
   // Verification data
   merkleProof: string[];
@@ -67,6 +69,7 @@ export interface DisputeEvidence {
   oracleYield: number;
   totalPlayers: number;
   eliminatedCount: number;
+  formatVersion?: number;
 }
 
 export interface ProofArtifact {

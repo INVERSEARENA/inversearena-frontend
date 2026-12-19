@@ -2,6 +2,15 @@
 
 The documentation portal is a static site generated from repository Markdown. It has no Astro, Docusaurus, or npm runtime dependencies; the generator uses only Node 20+ ESM built-ins.
 
+## Reference checks
+
+`node scripts/check-doc-references.mjs` fails a pull request on a broken relative
+link or anchor, a backticked repository path that does not exist, a symbol named
+in `contract/**` Markdown that is not in the source, or an ADR without a status
+(see [the ADR index](adr/README.md)). External links are checked weekly with
+`--external`. Record intentional exceptions, with a reason, in
+`docs-portal/link-allowlist.json`.
+
 ## Architecture
 
 - `docs-portal/scripts/sources.mjs` discovers source Markdown and derives titles, area prefixes, slugs, and navigation.

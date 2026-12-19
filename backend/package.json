@@ -22,6 +22,8 @@
     "bench:arena-polling": "tsx scripts/benchmark-arena-publish.ts",
     "bench:xdr-decode": "tsx scripts/benchmark-xdr-decode.ts",
     "bench:edge-cache": "tsx scripts/load-test-edge-cache.ts",
+    "bench:cache-invalidation": "tsx scripts/benchmark-cache-invalidation.ts",
+    "bench:dashboard-bootstrap": "tsx scripts/benchmark-dashboard-bootstrap.ts",
     "verify:evidence": "tsx scripts/verify-evidence-package.ts",
     "test:unit": "jest --selectProjects unit",
     "test:integration": "jest --selectProjects integration --runInBand",

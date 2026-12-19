@@ -6,7 +6,9 @@ import {
 } from "../revalidationService";
 
 jest.mock("../../cache/cacheService", () => ({
-  cache: { invalidate: jest.fn(async () => undefined) },
+  cache: {
+    invalidateTags: jest.fn(async (tags: string[]) => Object.fromEntries(tags.map((t) => [t, 0]))),
+  },
   tags: {
     arenas: () => "arenas:list",
     leaderboard: () => "leaderboard",
@@ -14,11 +16,11 @@ jest.mock("../../cache/cacheService", () => ({
 }));
 
 jest.mock("../contractCapability", () => ({
-  invalidateContractCapability: jest.fn(),
+  invalidateContractCapabilities: jest.fn((ids: string[]) => ids),
 }));
 
 import { cache } from "../../cache/cacheService";
-import { invalidateContractCapability } from "../contractCapability";
+import { invalidateContractCapabilities } from "../contractCapability";
 
 const CONTRACT = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -34,9 +36,9 @@ describe("RevalidationService (#1626)", () => {
 
     const result = await service.revalidateConfig("factory_upgrade", [CONTRACT]);
 
-    expect(cache.invalidate).toHaveBeenCalledWith("arenas:list");
-    expect(cache.invalidate).toHaveBeenCalledWith("leaderboard");
-    expect(invalidateContractCapability).toHaveBeenCalledWith(CONTRACT, "upgrade_detected");
+    expect(cache.invalidateTags).toHaveBeenCalledTimes(1);
+    expect(cache.invalidateTags).toHaveBeenCalledWith(["arenas:list", "leaderboard"]);
+    expect(invalidateContractCapabilities).toHaveBeenCalledWith([CONTRACT], "upgrade_detected");
     expect(result.invalidatedContracts).toEqual([CONTRACT]);
     expect(result.frontendNotified).toBe(true);
   });
@@ -73,7 +75,7 @@ describe("RevalidationService (#1626)", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(result.frontendNotified).toBe(false);
     // Backend caches are still purged even without the frontend webhook.
-    expect(cache.invalidate).toHaveBeenCalled();
+    expect(cache.invalidateTags).toHaveBeenCalled();
   });
 
   it("does not throw when the frontend webhook fails", async () => {

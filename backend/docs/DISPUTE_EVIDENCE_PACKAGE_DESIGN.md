@@ -33,7 +33,7 @@ a change to any of the above.
 
 ## 2. Ownership
 
-`DisputeEvidenceService` (`src/services/disputeEvidenceService.ts`) owns
+`DisputeEvidenceService` (`src/proof/disputeEvidenceService.ts`) owns
 assembly only. It derives nothing new about game outcomes — every fact in the
 package is read from (and attributed to) the service that already owns it;
 see the doc comment at the top of that file for the full list. This mirrors

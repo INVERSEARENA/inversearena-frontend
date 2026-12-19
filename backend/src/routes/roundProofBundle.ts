@@ -12,7 +12,7 @@ import {
   RoundProofBundleService,
   RoundNotResolvedError,
   RoundProofBundleUnavailableError,
-} from "../services/roundProofBundleService";
+} from "../proof/roundProofBundleService";
 import { apiError } from "../utils/apiError";
 import { asyncHandler } from "../middleware/validate";
 import { cacheMiddleware } from "../middleware/cache";

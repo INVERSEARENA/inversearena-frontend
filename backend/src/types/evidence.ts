@@ -5,7 +5,7 @@ import { z } from 'zod';
  *
  * See backend/docs/DISPUTE_EVIDENCE_PACKAGE_DESIGN.md for the full design
  * note. This module only holds the response shape and its schema version —
- * assembly lives in `services/disputeEvidenceService.ts`.
+ * assembly lives in `proof/disputeEvidenceService.ts`.
  */
 
 /** Bump on any breaking shape change. A verifier refuses to trust a package

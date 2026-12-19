@@ -54,7 +54,7 @@ import type { TransactionIntentService } from "./services/transactionIntentServi
 import type { AdminService } from "./services/adminService";
 import type { AuthService } from "./services/authService";
 import type { RoundService } from "./services/roundService";
-import type { RoundProofBundleService } from "./services/roundProofBundleService";
+import type { RoundProofBundleService } from "./proof/roundProofBundleService";
 import { LandingStatsService } from "./services/landingStatsService";
 import { NetworkStatsService } from "./services/networkStatsService";
 import { getCurrentLedgerSequence } from "./services/ledgerClock";

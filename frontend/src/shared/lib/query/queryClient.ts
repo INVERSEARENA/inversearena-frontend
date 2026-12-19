@@ -97,6 +97,12 @@ export const queryKeys = {
     root: ["staking"] as const,
     position: (wallet?: string | null) => ["staking", "position", wallet ?? "anonymous"] as const,
   },
+  dashboard: {
+    root: ["dashboard"] as const,
+    bootstrap: (wallet?: string | null) => ["dashboard", "bootstrap", wallet ?? "anonymous"] as const,
+    section: (wallet: string | null | undefined, name: string) =>
+      ["dashboard", "section", wallet ?? "anonymous", name] as const,
+  },
   stats: {
     root: ["stats"] as const,
     network: (network?: string) => ["stats", "network", network ?? "all"] as const,
@@ -166,6 +172,7 @@ export function clearUserScopedCache(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: queryKeys.claims.root });
   queryClient.removeQueries({ queryKey: queryKeys.staking.root });
   queryClient.removeQueries({ queryKey: queryKeys.watchlist.root });
+  queryClient.removeQueries({ queryKey: queryKeys.dashboard.root });
   queryClient.removeQueries({ queryKey: queryKeys.wallet.root });
   resetBalanceCache();
 }
