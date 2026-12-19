@@ -12,16 +12,91 @@ import { roundMetadataMismatchesTotal } from '../utils/metrics';
 import { logger } from '../utils/logger';
 import { decodeCursorInput, encodeKeysetCursor } from '../utils/keysetPagination';
 import { getConfiguredNetwork } from "../config/network";
+import { getAssetMetadata } from '../types/asset';
+
+type StatsWriteClient = {
+  roundChoice?: {
+    deleteMany: (args: { where: { roundId: string } }) => Promise<unknown>;
+    createMany: (args: { data: Array<{ roundId: string; arenaId: string; userId: string; choice: string | null; stakeAtomic: bigint }> }) => Promise<unknown>;
+  };
+  arena?: {
+    findUnique: (args: { where: { id: string }; select: { metadata: true } }) => Promise<{ metadata: Prisma.JsonValue | null } | null>;
+  };
+  arenaStats?: {
+    upsert: (args: unknown) => Promise<unknown>;
+  };
+};
 
 export class RoundRepository {
   constructor(private prisma: PrismaClient) {}
+
+  private stakeToAtomic(stake: unknown, decimals: number): bigint {
+    if (stake !== null && typeof stake === 'object') {
+      const atomic = (stake as { atomicAmount?: unknown }).atomicAmount;
+      if (typeof atomic === 'bigint') return atomic;
+      if (typeof atomic === 'string' && /^\d+$/.test(atomic)) return BigInt(atomic);
+      if (typeof atomic === 'number' && Number.isFinite(atomic)) return BigInt(Math.round(atomic));
+    }
+    if (typeof stake === 'bigint') return stake;
+    const display = typeof stake === 'number' ? stake : Number(stake);
+    if (!Number.isFinite(display)) return 0n;
+    return BigInt(Math.round(display * 10 ** decimals));
+  }
+
+  private async stakeDecimals(client: StatsWriteClient, arenaId: string): Promise<number> {
+    const arena =
+      client.arena?.findUnique !== undefined
+        ? await client.arena.findUnique({
+            where: { id: arenaId },
+            select: { metadata: true },
+          })
+        : null;
+    const metadata = (arena?.metadata as Record<string, unknown> | null) ?? {};
+    const stakeToken = typeof metadata.stakeToken === 'string' ? metadata.stakeToken : 'XLM';
+    return getAssetMetadata(stakeToken).decimals;
+  }
+
+  /**
+   * Persist typed round choices in base units and return the round's pot sum
+   * as a bigint (#1979). No-op when the client does not expose roundChoice
+   * (unit-test doubles built before this table existed).
+   */
+  private async writeRoundChoices(
+    client: StatsWriteClient,
+    roundId: string,
+    arenaId: string,
+    choices: PlayerChoice[],
+  ): Promise<bigint> {
+    if (choices.length === 0 || !client.roundChoice?.deleteMany || !client.roundChoice?.createMany) return 0n;
+    const decimals = await this.stakeDecimals(client, arenaId);
+    const rows = choices.map((choice) => ({
+      roundId,
+      arenaId,
+      userId: choice.userId,
+      choice: typeof choice.choice === 'string' ? choice.choice : null,
+      stakeAtomic: this.stakeToAtomic(choice.stake, decimals),
+    }));
+    const potAtomic = rows.reduce((sum, row) => sum + row.stakeAtomic, 0n);
+    await client.roundChoice.deleteMany({ where: { roundId } });
+    await client.roundChoice.createMany({ data: rows });
+    return potAtomic;
+  }
+
+  private async updateSnapshotPot(client: StatsWriteClient, arenaId: string, potAtomic: bigint): Promise<void> {
+    if (!client.arenaStats) return;
+    await client.arenaStats.upsert({
+      where: { arenaId },
+      create: { arenaId, currentPotAtomic: potAtomic },
+      update: { currentPotAtomic: potAtomic, version: { increment: 1 } },
+    });
+  }
 
   async create(arenaId: string, roundNumber: number): Promise<RoundData> {
     const round = await this.prisma.$transaction(async (tx) => {
       const created = await tx.round.create({ data: { arenaId, roundNumber, network: getConfiguredNetwork() } });
       const players = await tx.pool.count({ where: { arenaId, network: getConfiguredNetwork() } });
       await tx.arenaStats.upsert({
-        where: { arenaId, network: getConfiguredNetwork() },
+        where: { arenaId },
         create: { arenaId, rounds: 1, players },
         update: { rounds: { increment: 1 }, players, version: { increment: 1 } },
       });
@@ -70,6 +145,15 @@ export class RoundRepository {
           reason: 'ELIMINATED_BY_ROUND',
         })),
       });
+    }
+
+    const writeClient = this.prisma as unknown as StatsWriteClient;
+    if (metadata.playerChoices.length > 0 && writeClient.roundChoice) {
+      const roundRow = await this.prisma.round.findFirst({ where: { id: roundId }, select: { arenaId: true } });
+      if (roundRow) {
+        const potAtomic = await this.writeRoundChoices(writeClient, roundId, roundRow.arenaId, metadata.playerChoices);
+        await this.updateSnapshotPot(writeClient, roundRow.arenaId, potAtomic);
+      }
     }
   }
 
@@ -197,6 +281,8 @@ export class RoundRepository {
       if (!roundRow) throw new Error(`Round ${roundId} not found for network`);
       const arenaId = roundRow.arenaId;
       const players = await tx.pool.count({ where: { arenaId, network: getConfiguredNetwork() } });
+      const writeClient = tx as unknown as StatsWriteClient;
+      const potAtomic = await this.writeRoundChoices(writeClient, roundId, arenaId, metadata.playerChoices);
       await tx.arenaStats.upsert({
         where: { arenaId },
         create: {
@@ -204,11 +290,13 @@ export class RoundRepository {
           players,
           eliminations: resolution.eliminatedPlayers.length,
           yieldAccrued: metadata.oracleYield ?? 0,
+          currentPotAtomic: potAtomic,
         },
         update: {
           eliminations: { increment: resolution.eliminatedPlayers.length },
           players,
           yieldAccrued: { increment: metadata.oracleYield ?? 0 },
+          currentPotAtomic: potAtomic,
           version: { increment: 1 },
         },
       });

@@ -66,6 +66,7 @@ model Arena {
 
   pools         Pool[]
   rounds        Round[]
+  roundChoices  RoundChoice[]
   roundYieldPoints RoundYieldPoint[]
   stats         ArenaStats?
   rematchSource Arena?      @relation("ArenaRematch", fields: [rematchOf], references: [id])
@@ -87,6 +88,8 @@ model ArenaStats {
   rounds       Int      @default(0)
   eliminations Int      @default(0)
   yieldAccrued Float    @default(0) @map("yield_accrued")
+  // Current pot in integer base units (bigint), never a JS float (#1979).
+  currentPotAtomic BigInt @default(0) @map("current_pot_atomic")
   version      Int      @default(0)
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
@@ -128,12 +131,32 @@ model Round {
 
   arena           Arena            @relation(fields: [arenaId], references: [id])
   eliminationLogs EliminationLog[]
+  roundChoices    RoundChoice[]
 
   @@unique([network, arenaId, roundNumber]) // Each round is unique per arena/network
   @@index([network, arenaId])
   @@index([network, arenaId, roundNumber(sort: Asc), id(sort: Asc)]) // Keyset pagination index (#1520)
   @@index([network, state])
   @@map("rounds")
+}
+
+// Typed per-player round choice and stake, written when a round resolves (#1979).
+// Stats sums run over `stake_atomic` (BIGINT base units), never JSON metadata.
+model RoundChoice {
+  id          String   @id @default(uuid())
+  roundId     String   @map("round_id")
+  arenaId     String   @map("arena_id")
+  userId      String   @map("user_id")
+  choice      String?
+  stakeAtomic BigInt   @default(0) @map("stake_atomic")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  round Round @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  arena Arena @relation(fields: [arenaId], references: [id], onDelete: Cascade)
+
+  @@unique([roundId, userId])
+  @@index([arenaId, roundId])
+  @@map("round_choices")
 }
 
 // Materialized per-round yield, written when a round resolves (#1978).

@@ -7,8 +7,21 @@ export type EliminationLogWithRound = EliminationLog & { round: { roundNumber: n
 export class PoolService {
   constructor(private readonly prisma: PrismaClient = defaultPrisma) {}
 
-  createPool(arenaId: string, stakeAmount: number): Promise<Pool> {
-    return this.prisma.pool.create({ data: { arenaId, stakeAmount } });
+  async createPool(arenaId: string, stakeAmount: number): Promise<Pool> {
+    const pool = await this.prisma.pool.create({ data: { arenaId, stakeAmount } });
+    // #1979: keep the precomputed arena stats snapshot current on player join.
+    const stats = (this.prisma as unknown as {
+      arenaStats?: { upsert: (args: unknown) => Promise<unknown> };
+    }).arenaStats;
+    if (stats) {
+      const players = await this.prisma.pool.count({ where: { arenaId } });
+      await stats.upsert({
+        where: { arenaId },
+        create: { arenaId, players },
+        update: { players, version: { increment: 1 } },
+      });
+    }
+    return pool;
   }
 
   /** The arena a pool belongs to, or null when the pool does not exist. */

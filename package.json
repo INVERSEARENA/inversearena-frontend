@@ -9,6 +9,9 @@
     "lint": "pnpm -r --if-present run lint",
     "typecheck": "pnpm --filter @inversearena/rate-limit run build && pnpm -r --if-present run typecheck",
     "test": "pnpm --filter @inversearena/rate-limit run build && pnpm -r --if-present run test",
-    "build": "pnpm -r run build"
+    "build": "pnpm -r run build",
+    "doctor": "pnpm --filter inversearena-scripts exec tsx doctor.ts",
+    "openapi:emit": "pnpm --filter inversearena-scripts exec tsx emit-openapi.ts --root ..",
+    "openapi:breaking:check": "node scripts/openapi-breaking-diff.mjs"
   }
 }

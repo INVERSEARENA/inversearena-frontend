@@ -1,4 +1,5 @@
 import { checkRotationReadiness, type RotationReadiness, type SecretPurpose } from "./secretKeyring";
+import { tokenKeyReadiness } from "./tokenSigning";
 import { getTreasuryConfig } from "./treasuryConfig";
 import { getOracleFreshnessConfig } from "./oracleFreshnessConfig";
 import { logger } from "../utils/logger";
@@ -55,5 +56,12 @@ export function assertSecretRotationReadiness(
   }
   const errors = reports.flatMap((report) => report.errors);
   if (errors.length > 0) throw new Error(`Secret rotation misconfigured: ${errors.join("; ")}`);
+  // #1966: derived purpose keys rotate with the JWT keyring. Log the effective
+  // kid per token purpose so operators can confirm every purpose sees the same
+  // current/previous overlap window.
+  logger.info(
+    { event: "token_key_readiness", purposes: tokenKeyReadiness(now) },
+    "token purpose key readiness",
+  );
   return reports;
 }

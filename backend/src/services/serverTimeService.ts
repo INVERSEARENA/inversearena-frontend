@@ -13,8 +13,7 @@
  * trusting an arbitrary number.
  */
 
-import jwt from "jsonwebtoken";
-import { getKeyring, recordVerification, verificationCandidates } from "../config/secretKeyring";
+import { signToken, verifyToken, TokenVerificationError } from "../config/tokenSigning";
 import { logger } from "../utils/logger";
 import { serverTimeIssuedTotal, serverTimeVerifiedTotal } from "../utils/metrics";
 
@@ -41,15 +40,15 @@ export class ServerTimeUnavailableError extends Error {
  * Express app.
  */
 export function issueSignedServerTime(now: number = Date.now()): SignedServerTime {
-  const keyring = getKeyring("jwt");
-  if (!keyring) {
-    throw new ServerTimeUnavailableError();
+  let token: string;
+  try {
+    token = signToken("server-time", { serverTimeMs: now }, { expiresIn: "5m" });
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("JWT_SECRET")) {
+      throw new ServerTimeUnavailableError();
+    }
+    throw error;
   }
-
-  const token = jwt.sign({ serverTimeMs: now }, keyring.current.secret, {
-    keyid: keyring.current.kid,
-    expiresIn: "5m",
-  });
 
   serverTimeIssuedTotal.inc();
   return { serverTimeMs: now, issuedAt: new Date(now).toISOString(), token };
@@ -57,7 +56,7 @@ export function issueSignedServerTime(now: number = Date.now()): SignedServerTim
 
 export type ServerTimeVerification =
   | { ok: true; serverTimeMs: number }
-  | { ok: false; reason: "unknown_kid" | "bad_signature" | "expired" | "malformed" };
+  | { ok: false; reason: "unknown_kid" | "bad_signature" | "expired" | "malformed" | "wrong_purpose" };
 
 /**
  * Verifies a previously issued token, honoring the same current/previous
@@ -66,40 +65,34 @@ export type ServerTimeVerification =
  * key rotation does not suddenly become unverifiable mid-round.
  */
 export function verifySignedServerTime(token: string): ServerTimeVerification {
-  const keyring = getKeyring("jwt");
-  if (!keyring) {
-    return { ok: false, reason: "malformed" };
-  }
-
-  const decoded = jwt.decode(token, { complete: true });
-  const kid = typeof decoded?.header.kid === "string" ? decoded.header.kid : undefined;
-  const candidates = verificationCandidates(keyring, kid);
-
-  if (candidates.length === 0) {
-    recordVerification("jwt", "unknown_kid", "none", kid);
-    return { ok: false, reason: "unknown_kid" };
-  }
-
-  for (const key of candidates) {
-    try {
-      const payload = jwt.verify(token, key.secret) as { serverTimeMs?: unknown };
-      if (typeof payload.serverTimeMs !== "number") {
-        return { ok: false, reason: "malformed" };
-      }
-      recordVerification("jwt", "accepted", key.slot, kid);
-      serverTimeVerifiedTotal.inc({ outcome: "accepted" });
-      return { ok: true, serverTimeMs: payload.serverTimeMs };
-    } catch (error) {
-      if (error instanceof jwt.TokenExpiredError) {
+  try {
+    const payload = verifyToken("server-time", token);
+    if (typeof payload.serverTimeMs !== "number") {
+      serverTimeVerifiedTotal.inc({ outcome: "malformed" });
+      return { ok: false, reason: "malformed" };
+    }
+    serverTimeVerifiedTotal.inc({ outcome: "accepted" });
+    return { ok: true, serverTimeMs: payload.serverTimeMs };
+  } catch (error) {
+    if (error instanceof TokenVerificationError) {
+      const reason = error.reason;
+      if (reason === "expired") {
         serverTimeVerifiedTotal.inc({ outcome: "expired" });
         return { ok: false, reason: "expired" };
       }
-      // Try the next candidate key (rotation overlap) before giving up.
+      if (reason === "unknown_kid") {
+        return { ok: false, reason: "unknown_kid" };
+      }
+      if (reason === "malformed") {
+        return { ok: false, reason: "malformed" };
+      }
+      if (reason === "wrong_purpose") {
+        serverTimeVerifiedTotal.inc({ outcome: "wrong_purpose" });
+        return { ok: false, reason: "wrong_purpose" };
+      }
     }
+    serverTimeVerifiedTotal.inc({ outcome: "bad_signature" });
+    logger.warn({ event: "server_time_verification_failed" }, "server-time token failed verification");
+    return { ok: false, reason: "bad_signature" };
   }
-
-  recordVerification("jwt", "bad_signature", "none", kid);
-  serverTimeVerifiedTotal.inc({ outcome: "bad_signature" });
-  logger.warn({ event: "server_time_verification_failed", kid }, "server-time token failed verification");
-  return { ok: false, reason: "bad_signature" };
 }
