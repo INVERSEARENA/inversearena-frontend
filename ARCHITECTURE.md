@@ -3,7 +3,7 @@
 This document summarizes the live architecture of the repository as implemented in the current codebase.
 
 ## 1. System Overview
-
+ 
 ```mermaid
 flowchart TD
   U[Player / Admin Browser] --> F[Frontend: Next.js App]
