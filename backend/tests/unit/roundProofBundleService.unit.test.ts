@@ -3,7 +3,7 @@ import {
   RoundNotResolvedError,
   RoundProofBundleUnavailableError,
   RoundProofBundleAssemblyError,
-} from '../../src/services/roundProofBundleService';
+} from '../../src/proof/roundProofBundleService';
 import { RoundState } from '../../src/types/round';
 import type { StellarConfig } from '../../src/config/stellarConfig';
 

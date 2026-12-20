@@ -138,7 +138,7 @@ Pre-commit hooks are optional; install with `INSTALL_PRE_COMMIT=1`.
 
 ## PR workflow
 
-- Use `.github/PULL_REQUEST_TEMPLATE.md`; body checks require a linked issue and all checklist boxes checked.
+- Use `PULL_REQUEST_TEMPLATE.md`; body checks require a linked issue and all checklist boxes checked.
 - Branch from `main`; one issue per branch/PR.
 - PRs are labeled by `.github/workflows/pr-labeler.yml` using `.github/labeler.yml`.
 - CODEOWNERS routes reviews by area to `@INVERSEARENA/maintainers`.

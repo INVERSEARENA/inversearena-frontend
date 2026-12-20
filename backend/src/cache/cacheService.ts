@@ -65,16 +65,6 @@ async function getCurrentTagVersions(tagList: string[]): Promise<Record<string, 
   return result;
 }
 
-async function recordKeyTagVersions(
-  key: string,
-  tagList: string[],
-  ttlSeconds: number,
-  pipeline: ReturnType<typeof redis.pipeline>,
-): Promise<void> {
-  const versions = await getCurrentTagVersions(tagList);
-  pipeline.set(`${key}:tag_versions`, JSON.stringify(versions), "EX", ttlSeconds);
-}
-
 async function checkTagsStale(key: string, tagList: string[]): Promise<boolean> {
   try {
     const recordedRaw = await redis.get(`${key}:tag_versions`);
@@ -97,20 +87,55 @@ async function checkTagsStale(key: string, tagList: string[]): Promise<boolean> 
   }
 }
 
-async function invalidateTag(tag: string): Promise<void> {
-  // 1. Increment version counter (versioned namespace)
-  await redis.incr(`tag:ver:${tag}`);
+/**
+ * Writes a tagged entry atomically: the value, the tag versions it was written
+ * under, and its membership of every `tag:<name>` set. A tag set's TTL is only
+ * ever extended, so it lives at least as long as its longest-lived member.
+ *
+ * KEYS: key, key:tag_versions, then (tag:<name>, tag:ver:<name>) per tag.
+ * ARGV: value, ttlSeconds, then one tag name per pair.
+ */
+const SET_TAGGED_SCRIPT = `
+local ttl = tonumber(ARGV[2])
+local versions = {}
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ttl)
+for i = 3, #KEYS, 2 do
+  versions[ARGV[(i + 3) / 2]] = tonumber(redis.call('GET', KEYS[i + 1]) or '0')
+  redis.call('SADD', KEYS[i], KEYS[1])
+  if redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
+end
+redis.call('SET', KEYS[2], cjson.encode(versions), 'EX', ttl)
+`;
 
-  // 2. Multi-key fan-out deletion via Redis set
-  const setKey = `tag:keys:${tag}`;
-  const keys = await redis.smembers(setKey);
-  if (keys.length > 0) {
-    const versionKeys = keys.map((k) => `${k}:tag_versions`);
-    await redis.del(...keys, ...versionKeys);
-  }
-  await redis.del(setKey);
-}
+/**
+ * Invalidates many tags in one round trip. Members are unlinked in chunks so
+ * `unpack` cannot overflow the Lua stack. Member keys are not declared in KEYS,
+ * so this requires a non-cluster Redis (which is what `redisClient` connects to).
+ *
+ * KEYS: (tag:<name>, tag:ver:<name>) per tag. Returns entries deleted per tag.
+ * Time O(total members); one round trip regardless of tag or member count.
+ */
+const INVALIDATE_TAGS_SCRIPT = `
+local counts = {}
+for i = 1, #KEYS, 2 do
+  redis.call('INCR', KEYS[i + 1])
+  local members = redis.call('SMEMBERS', KEYS[i])
+  local deleted = 0
+  for from = 1, #members, 1000 do
+    local to = math.min(from + 999, #members)
+    local versionKeys = {}
+    for j = from, to do versionKeys[#versionKeys + 1] = members[j] .. ':tag_versions' end
+    deleted = deleted + redis.call('UNLINK', unpack(members, from, to))
+    redis.call('UNLINK', unpack(versionKeys))
+  end
+  redis.call('UNLINK', KEYS[i])
+  counts[#counts + 1] = deleted
+end
+return counts
+`;
 
+const tagKeys = (tagList: string[]): string[] =>
+  tagList.flatMap((tag) => [`tag:${tag}`, `tag:ver:${tag}`]);
 
 export const cache = {
   async get<T>(keyOrDescriptor: string | TypedCacheKeyDescriptor): Promise<T | null> {
@@ -149,29 +174,32 @@ export const cache = {
     const tagList =
       typeof keyOrDescriptor === "string" ? (options?.tags ?? []) : (keyOrDescriptor.tags ?? []);
 
-    const pipeline = redis.pipeline();
-    pipeline.set(key, JSON.stringify(value), "EX", ttlSeconds);
-
-    if (tagList.length > 0) {
-      for (const tag of tagList) {
-        pipeline.sadd(`tag:keys:${tag}`, key);
-        pipeline.expire(`tag:keys:${tag}`, Math.max(ttlSeconds, 3600));
-      }
-      await recordKeyTagVersions(key, tagList, ttlSeconds, pipeline);
+    const serialized = JSON.stringify(value);
+    if (tagList.length === 0) {
+      await redis.set(key, serialized, "EX", ttlSeconds);
+      return;
     }
 
-    await pipeline.exec();
+    const keys = [key, `${key}:tag_versions`, ...tagKeys(tagList)];
+    await redis.eval(SET_TAGGED_SCRIPT, keys.length, ...keys, serialized, ttlSeconds, ...tagList);
   },
 
   async del(key: string): Promise<void> {
     await redis.del(key, `${key}:tag_versions`);
   },
 
+  /** Purges every entry under the given tags; resolves to entries deleted per tag. */
+  async invalidateTags(tagList: string[]): Promise<Record<string, number>> {
+    const unique = [...new Set(tagList)];
+    if (unique.length === 0) return {};
+
+    const keys = tagKeys(unique);
+    const counts = (await redis.eval(INVALIDATE_TAGS_SCRIPT, keys.length, ...keys)) as number[];
+    return Object.fromEntries(unique.map((tag, i) => [tag, counts[i] ?? 0]));
+  },
+
   async invalidate(tag: string | string[]): Promise<void> {
-    const tagArray = Array.isArray(tag) ? tag : [tag];
-    for (const t of tagArray) {
-      await invalidateTag(t);
-    }
+    await cache.invalidateTags(Array.isArray(tag) ? tag : [tag]);
   },
 
   /** Atomically materialize a bounded page only when it is newer than the current generation. */

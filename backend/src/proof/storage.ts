@@ -5,9 +5,15 @@
  * Supports both in-memory and Redis storage
  */
 
-import { createHash } from 'crypto';
 import { cache } from '../cache/cacheService';
 import type { ProofArtifact, ProofBundle, DisputeEvidence } from '../types/proof';
+import { hashArtifact } from './core';
+
+/** Storage port the proof orchestration depends on. */
+export type ProofStore = Pick<
+  ProofStorageService,
+  'storeProofBundle' | 'storeDisputeEvidence' | 'getProofBundle' | 'getDisputeEvidence'
+>;
 
 export class ProofStorageService {
   private readonly PROOF_PREFIX = 'proof:artifact:';
@@ -21,13 +27,14 @@ export class ProofStorageService {
    * Store proof bundle with content-addressed hash
    */
   async storeProofBundle(bundle: ProofBundle): Promise<string> {
-    const hash = this.computeHash(bundle);
+    const hash = hashArtifact(bundle);
     
     const artifact: ProofArtifact = {
       hash,
       type: 'proof_bundle',
       roundId: bundle.roundId,
-      data: bundle,
+      // Persist the hash with the data so a cached read equals a fresh one.
+      data: { ...bundle, bundleHash: hash },
       size: JSON.stringify(bundle).length,
       createdAt: new Date(),
     };
@@ -42,14 +49,14 @@ export class ProofStorageService {
    * Store dispute evidence with content-addressed hash
    */
   async storeDisputeEvidence(evidence: DisputeEvidence): Promise<string> {
-    const hash = this.computeHash(evidence);
+    const hash = hashArtifact(evidence);
     
     const artifact: ProofArtifact = {
       hash,
       type: 'dispute_evidence',
       roundId: evidence.roundId,
       userId: evidence.userId,
-      data: evidence,
+      data: { ...evidence, evidenceHash: hash },
       size: JSON.stringify(evidence).length,
       createdAt: new Date(),
     };
@@ -165,14 +172,6 @@ export class ProofStorageService {
       bundleCount,
       evidenceCount,
     };
-  }
-
-  /**
-   * Compute content-addressed hash
-   */
-  private computeHash(data: ProofBundle | DisputeEvidence): string {
-    const json = JSON.stringify(data, Object.keys(data).sort());
-    return createHash('sha256').update(json).digest('hex');
   }
 
   /**

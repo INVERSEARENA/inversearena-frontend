@@ -54,4 +54,4 @@ and latency.
 Helpers live under `backend/tests` and are not compiled into `dist`. No REST,
 Soroban, storage, or event contract changes.
 
-Suite: `tests/faultInjection.unit.test.ts` (node:test, part of `npm run test:ci`).
+Suite: `tests/unit/faultInjection.unit.test.ts` (node:test, part of `npm run test:ci`).

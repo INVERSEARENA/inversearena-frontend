@@ -9,7 +9,10 @@ on:
       - "backend/docs/**"
       - "frontend/docs/**"
       - "contract/**"
-      - "backend/src/openapi/**"
+      # Renaming source files can break documentation references.
+      - "backend/src/**"
+      - "frontend/src/**"
+      - "scripts/**"
       - "docs-portal/**"
       - ".github/workflows/docs-portal.yml"
   push:
@@ -20,9 +23,15 @@ on:
       - "backend/docs/**"
       - "frontend/docs/**"
       - "contract/**"
-      - "backend/src/openapi/**"
+      # Renaming source files can break documentation references.
+      - "backend/src/**"
+      - "frontend/src/**"
+      - "scripts/**"
       - "docs-portal/**"
       - ".github/workflows/docs-portal.yml"
+  schedule:
+    # External links are checked weekly rather than on every pull request.
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: read
@@ -34,7 +43,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  external-links:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.20.2"
+      - name: Check external links
+        run: node scripts/check-doc-references.mjs --external
+
   build:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,17 +71,18 @@ jobs:
       - name: Install backend dependencies
         run: pnpm install --frozen-lockfile --filter inversearena-backend...
 
+      # First, so its report is not hidden by a stale generated artifact.
+      - name: Check documentation links, paths and symbols
+        run: node scripts/check-doc-references.mjs
+
       - name: Check OpenAPI artifact
         run: node docs-portal/scripts/generate-openapi.mjs --check
 
       - name: Check contract docs
         run: node docs-portal/scripts/generate-contract-docs.mjs --check
 
-      - name: Check documentation links
-        run: node docs-portal/scripts/check-links.mjs
-
       - name: Test documentation portal
-        run: node --test docs-portal/scripts/*.test.mjs
+        run: node --test docs-portal/scripts/*.test.mjs scripts/check-doc-references.test.mjs
 
       - name: Build documentation portal
         run: node docs-portal/scripts/build.mjs

@@ -10,6 +10,9 @@
  * wallet-private data, so it is marked `private, no-store` and `Vary:
  * Authorization`. Individual sections carry etags so the client can re-request
  * only what it needs; wallet-private reads are never shared across principals.
+ *
+ * GET /api/dashboard/bootstrap/sections/:section — the lazy fetch for a section
+ * the bootstrap marked `pending` (#1957).
  */
 
 import { Router, type RequestHandler } from "express";
@@ -40,6 +43,24 @@ export function createDashboardRouter(authMiddleware: RequestHandler): Router {
       res.setHeader("Cache-Control", "private, no-store");
       res.setHeader("Vary", "Authorization");
       res.json(payload);
+    }),
+  );
+
+  router.get(
+    "/bootstrap/sections/:section",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const userId = req.user?.id;
+      if (!userId) throw apiError(401, "UNAUTHORIZED", "Unauthorized");
+
+      const name = String(req.params.section);
+      if (!isSectionName(name)) throw apiError(404, "UNKNOWN_SECTION", "Unknown dashboard section");
+
+      const section = await bootstrapService.getSection(userId, name);
+
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Vary", "Authorization");
+      res.json(section);
     }),
   );
 

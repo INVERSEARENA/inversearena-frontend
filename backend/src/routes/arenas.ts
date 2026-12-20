@@ -19,7 +19,7 @@ import { RoundService } from "../services/roundService";
 import { ParticipantEligibilityService } from "../services/participantEligibilityService";
 import { ActiveStakeLimitsService } from "../services/activeStakeLimitsService";
 import { ArenaHealthService } from "../services/arenaHealthService";
-import { DisputeEvidenceService } from "../services/disputeEvidenceService";
+import { DisputeEvidenceService } from "../proof/disputeEvidenceService";
 import { CancellationRecoveryService } from "../services/cancellationRecoveryService";
 import { RematchService } from "../services/rematchService";
 import { createRateLimitMiddleware, getSyncPlayersRateLimitConfig } from "../middleware/rateLimit";

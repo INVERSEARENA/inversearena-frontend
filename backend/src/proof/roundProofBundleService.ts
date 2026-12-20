@@ -17,16 +17,11 @@
  * `recomputeSurvivorship`).
  */
 
-import { createHash } from 'crypto';
 import type { PrismaClient } from '@prisma/client';
 import { RoundRepository } from '../repositories/roundRepository';
 import { RoundState } from '../types/round';
-import type {
-  ProofBundlePlayerChoice,
-  ProofBundleTally,
-  RoundProofBundle,
-} from '../types/round';
-import { ROUND_PROOF_BUNDLE_VERSION } from '../types/round';
+import type { RoundProofBundle } from '../types/round';
+import { buildRoundProof } from './core';
 import { getStellarConfig, type StellarConfig } from '../config/stellarConfig';
 import { contextLogger } from '../utils/logger';
 import { getConfiguredNetwork } from "../config/network";
@@ -80,31 +75,6 @@ export interface RoundProofBundleOptions {
 
 const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_RETRY_DELAY_MS = 50;
-
-/**
- * Canonical, deterministic JSON stringify: object keys sorted recursively so
- * the same logical bundle always hashes to the same checksum regardless of
- * property insertion order. Arrays keep their (already-sorted-by-caller)
- * order since element order is semantically meaningful here (e.g.
- * `playerChoices` sorted by `userId`).
- */
-function canonicalStringify(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalStringify(item)).join(',')}]`;
-  }
-  const keys = Object.keys(value as Record<string, unknown>).sort();
-  const entries = keys.map(
-    (key) => `${JSON.stringify(key)}:${canonicalStringify((value as Record<string, unknown>)[key])}`,
-  );
-  return `{${entries.join(',')}}`;
-}
-
-function computeChecksum(bundleWithoutChecksum: Omit<RoundProofBundle, 'checksum'>): string {
-  return createHash('sha256').update(canonicalStringify(bundleWithoutChecksum)).digest('hex');
-}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -229,57 +199,20 @@ export class RoundProofBundleService {
     if (!round.allActivePlayerIds || round.allActivePlayerIds.length === 0) {
       throw new RoundProofBundleUnavailableError(roundId);
     }
-    const allActivePlayerIds = [...new Set(round.allActivePlayerIds)].sort();
-    const activePlayerSet = new Set(allActivePlayerIds);
-
-    // Revealed choices only — non-revealers are intentionally omitted (see
-    // ProofBundlePlayerChoice doc comment) but remain present in
-    // `allActivePlayerIds` and (if eliminated) in `eliminatedPlayers`, so the
-    // client can still account for them. A maximum-size input (#1394 edge
-    // case) is already bounded upstream by RoundInputSchema's `.max(500)` on
-    // playerChoices, so this mirrors that same natural cap rather than
-    // introducing a second limit to keep in sync.
-    const playerChoices: ProofBundlePlayerChoice[] = [...round.playerChoices]
-      .filter(
-        (entry): entry is typeof entry & { choice: 'heads' | 'tails' | 'option3' } =>
-          (entry.choice === 'heads' || entry.choice === 'tails' || entry.choice === 'option3') && activePlayerSet.has(entry.userId),
-      )
-      .map((entry) => ({ userId: entry.userId, choice: entry.choice }))
-      .sort((a, b) => a.userId.localeCompare(b.userId));
-
-    const tally: ProofBundleTally = playerChoices.reduce(
-      (acc, entry) => {
-        if (entry.choice === 'heads') acc.heads += 1;
-        else if (entry.choice === 'tails') acc.tails += 1;
-        else acc.option3 = (acc.option3 ?? 0) + 1;
-        return acc;
-      },
-      { heads: 0, tails: 0, option3: 0 },
-    );
-
     const arenaContractId = await this.resolveArenaContractId(round.arenaId);
 
-    const bundleWithoutChecksum: Omit<RoundProofBundle, 'checksum'> = {
-      version: ROUND_PROOF_BUNDLE_VERSION,
-      roundId: round.id,
-      arenaId: round.arenaId,
-      roundNumber: round.roundNumber,
-      network: {
-        passphrase: this.stellarConfig.networkPassphrase,
-        arenaContractId,
+    return buildRoundProof(
+      {
+        id: round.id,
+        arenaId: round.arenaId,
+        roundNumber: round.roundNumber,
+        playerChoices: round.playerChoices,
+        allActivePlayerIds: round.allActivePlayerIds,
+        eliminatedPlayers: resolution.eliminatedPlayers,
       },
-      playerChoices,
-      allActivePlayerIds,
-      tally,
-      eliminatedPlayers: [...new Set(resolution.eliminatedPlayers)].sort(),
-      survivors: allActivePlayerIds.filter((userId) => !resolution.eliminatedPlayers.includes(userId)).sort(),
-      generatedAt: new Date().toISOString(),
-    };
-
-    return {
-      ...bundleWithoutChecksum,
-      checksum: computeChecksum(bundleWithoutChecksum),
-    };
+      { passphrase: this.stellarConfig.networkPassphrase, arenaContractId },
+      new Date(),
+    );
   }
 
   /**

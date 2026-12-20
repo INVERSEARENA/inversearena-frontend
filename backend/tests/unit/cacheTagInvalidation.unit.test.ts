@@ -31,6 +31,35 @@ const mockRedis = {
     return s ? Array.from(s) : [];
   }),
   expire: jest.fn(async () => 1),
+  // In-memory stand-in for the two cache scripts; their real semantics are
+  // covered against Redis in tests/integration/cacheTags.test.ts.
+  eval: jest.fn(async (script: string, numKeys: number, ...args: Array<string | number>) => {
+    const keys = args.slice(0, numKeys).map(String);
+    const argv = args.slice(numKeys).map(String);
+    if (script.includes("SADD")) {
+      mockStore.set(keys[0]!, argv[0]!);
+      const versions: Record<string, number> = {};
+      for (let i = 2; i < keys.length; i += 2) {
+        if (!mockSetStore.has(keys[i]!)) mockSetStore.set(keys[i]!, new Set());
+        mockSetStore.get(keys[i]!)!.add(keys[0]!);
+        versions[argv[i / 2 + 1]!] = Number(mockStore.get(keys[i + 1]!) ?? 0);
+      }
+      mockStore.set(keys[1]!, JSON.stringify(versions));
+      return null;
+    }
+    const counts: number[] = [];
+    for (let i = 0; i < keys.length; i += 2) {
+      mockStore.set(keys[i + 1]!, String(Number(mockStore.get(keys[i + 1]!) ?? 0) + 1));
+      let deleted = 0;
+      for (const member of mockSetStore.get(keys[i]!) ?? []) {
+        if (mockStore.delete(member)) deleted++;
+        mockStore.delete(`${member}:tag_versions`);
+      }
+      mockSetStore.delete(keys[i]!);
+      counts.push(deleted);
+    }
+    return counts;
+  }),
   pipeline: jest.fn(() => {
     const operations: Array<() => Promise<unknown>> = [];
     const pipe = {
@@ -188,7 +217,7 @@ describe("Cache Typed Key Registry and Tag Invalidation", () => {
       expect(await cache.get(desc)).toEqual({ score: 999 });
 
       // Simulate Redis LRU memory pressure: tag set member key is evicted
-      mockSetStore.delete(`tag:keys:${tags.arena("arena-evict-test")}`);
+      mockSetStore.delete(`tag:${tags.arena("arena-evict-test")}`);
 
       // Now invalidate the tag. Because the tag set was evicted, smembers returns [],
       // but the version counter `tag:ver:arena:arena-evict-test` is incremented.
