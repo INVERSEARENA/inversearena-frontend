@@ -1,5 +1,5 @@
 # Contributing to InverseArena
-
+ 
 ## Smart Contract Code Review Checklist
 
 Any PR that modifies a contract function involving the movement of funds, such as token transfers, vault interactions, or prize payouts, must be reviewed for compliance with the Checks-Effects-Interactions (CEI) pattern. Before approving the PR, reviewers must verify the following:
