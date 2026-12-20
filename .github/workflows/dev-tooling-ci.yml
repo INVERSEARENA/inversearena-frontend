@@ -14,6 +14,11 @@ on:
       - "scripts/repo-hygiene-allowlist.json"
       - "scripts/toolchain-config.test.mjs"
       - "scripts/dev-stack.sh"
+      - "scripts/doctor.ts"
+      - "backend/src/config/env*"
+      - "backend/src/config/envDomains/**"
+      - "frontend/src/shared/config/env/spec.ts"
+      - "contract/deployment-manifest.json"
       - "Makefile"
       - "docker-compose.dev.yml"
       - "package.json"
@@ -33,6 +38,11 @@ on:
       - "scripts/repo-hygiene-allowlist.json"
       - "scripts/toolchain-config.test.mjs"
       - "scripts/dev-stack.sh"
+      - "scripts/doctor.ts"
+      - "backend/src/config/env*"
+      - "backend/src/config/envDomains/**"
+      - "frontend/src/shared/config/env/spec.ts"
+      - "contract/deployment-manifest.json"
       - "Makefile"
       - "docker-compose.dev.yml"
       - "package.json"
@@ -48,9 +58,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "20.20.2"
+          cache: "pnpm"
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Doctor (offline JSON smoke test)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/inversearena?schema=public
+          MONGODB_URI: mongodb://localhost:27017/inversearena
+          REDIS_URL: redis://localhost:6379
+          SOROBAN_RPC_URL: https://soroban-testnet.stellar.org
+          STELLAR_NETWORK_PASSPHRASE: Test SDF Network ; September 2015
+          ARENA_FACTORY_CONTRACT_ID: CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          PAYOUT_CONTRACT_ID: CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
+          PAYOUT_SOURCE_ACCOUNT: GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          ADMIN_API_KEY: test-admin-key-at-least-32-characters-long
+          JWT_SECRET: test-secret-at-least-32-characters-long
+          NEXT_PUBLIC_SOROBAN_RPC_URL: https://soroban-testnet.stellar.org
+          NEXT_PUBLIC_HORIZON_URL: https://horizon-testnet.stellar.org
+          NEXT_PUBLIC_FACTORY_CONTRACT_ID: CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+          NEXT_PUBLIC_USDC_CONTRACT_ID: CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+        run: |
+          pnpm doctor --offline --json > doctor-report.json
+          node -e 'const r = JSON.parse(require("fs").readFileSync("doctor-report.json", "utf8")); if (!r.ok) { console.error(JSON.stringify(r, null, 2)); process.exit(1); } console.log("doctor offline checks:", r.checks.map(c => `${c.name}=${c.status}`).join(", "));'
       - name: Repository hygiene
         run: node scripts/check-repo-hygiene.mjs
       - name: Toolchain config tests

@@ -9,6 +9,15 @@ import {
   createHistogram,
 } from "../registry";
 
+export const arenaStatsFallbackTotal = createCounter(
+  {
+    name: "inversearena_arena_stats_fallback_total",
+    help: "Arena stats reads that fell back to aggregate SQL because no precomputed snapshot existed (#1979)",
+    labelNames: ["reason"],
+  },
+  { domain: "ops" },
+);
+
 export const serverTimeIssuedTotal = createCounter(
   {
     name: "inversearena_server_time_issued_total",

@@ -10,6 +10,9 @@ on:
       - "backend/**"
       - "packages/**"
       - "scripts/env-example*.ts"
+      - "scripts/emit-openapi.ts"
+      - "scripts/openapi-breaking-diff.mjs"
+      - ".changeset/**"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "package.json"
@@ -20,6 +23,9 @@ on:
       - "backend/**"
       - "packages/**"
       - "scripts/env-example*.ts"
+      - "scripts/emit-openapi.ts"
+      - "scripts/openapi-breaking-diff.mjs"
+      - ".changeset/**"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "package.json"
@@ -62,6 +68,9 @@ jobs:
           pnpm exec tsx --test ../scripts/env-example.test.ts
           pnpm exec tsx ../scripts/env-example.ts backend --check
 
+      - name: OpenAPI breaking-diff unit tests
+        run: node --test scripts/openapi-breaking-diff.test.mjs
+
       - name: Unit tests (no services)
         working-directory: ./backend
         run: pnpm run test:unit
@@ -73,6 +82,93 @@ jobs:
       - name: node:test suites
         working-directory: ./backend
         run: pnpm run test:node:validation && pnpm run test:node
+
+  # Breaking API change gate (#1980): diff PR spec against main. A breaking
+  # change needs the `api-breaking` label and a `.changeset/*.md` entry.
+  api-breaking:
+    name: OpenAPI breaking-change check
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20.x"
+          cache: "pnpm"
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Emit PR OpenAPI spec
+        run: pnpm --filter inversearena-scripts exec tsx emit-openapi.ts --root .. --out "$RUNNER_TEMP/openapi-head.json"
+
+      - name: Emit main OpenAPI spec
+        run: |
+          git worktree add "$RUNNER_TEMP/base" "${{ github.event.pull_request.base.sha }}"
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/base/node_modules" || true
+          ln -s "$GITHUB_WORKSPACE/backend/node_modules" "$RUNNER_TEMP/base/backend/node_modules" || true
+          pnpm --filter inversearena-scripts exec tsx emit-openapi.ts --root "$RUNNER_TEMP/base" --out "$RUNNER_TEMP/openapi-base.json"
+
+      - name: Diff OpenAPI specs
+        id: diff
+        continue-on-error: true
+        run: |
+          node scripts/openapi-breaking-diff.mjs \
+            "$RUNNER_TEMP/openapi-base.json" \
+            "$RUNNER_TEMP/openapi-head.json" \
+            --summary-file "$RUNNER_TEMP/openapi-summary.md" \
+            --json-file "$RUNNER_TEMP/openapi-report.json"
+
+      - name: Require api-breaking label and changeset for breaking changes
+        if: steps.diff.outcome == 'failure'
+        env:
+          PR_LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          node -e 'const labels = JSON.parse(process.env.PR_LABELS || "[]"); if (!labels.includes("api-breaking")) { console.error("Breaking API change: add the api-breaking label to this PR."); process.exit(1); }'
+          changed=$(git diff --name-only "$BASE_SHA"...HEAD -- .changeset | grep -E '^\.changeset/[^/]+\.md$' | grep -vE 'README\.md$' || true)
+          if [ -z "$changed" ]; then
+            echo "Breaking API change: add a .changeset/*.md entry documenting the change."
+            exit 1
+          fi
+
+      - name: Upload OpenAPI artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openapi-specs
+          path: |
+            ${{ runner.temp }}/openapi-base.json
+            ${{ runner.temp }}/openapi-head.json
+            ${{ runner.temp }}/openapi-report.json
+          if-no-files-found: ignore
+
+      - name: Comment OpenAPI diff on PR
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = `${process.env.RUNNER_TEMP}/openapi-summary.md`;
+            const body = fs.existsSync(path)
+              ? fs.readFileSync(path, 'utf8')
+              : '## OpenAPI breaking-change check\n\nThe OpenAPI diff did not produce a summary. Check the workflow logs.';
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
 
   # Integration tier (#1644): needs Postgres + Redis service containers.
   integration:

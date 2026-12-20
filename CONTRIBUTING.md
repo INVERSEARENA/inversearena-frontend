@@ -183,6 +183,38 @@ The backend has migrated to Express 5. Contributors writing new route handlers o
    - Regexp parameters and wildcard paths use updated syntax. Optional parameters are written as `{/:param}` rather than `:param?`.
 
 
+## API versioning and deprecation headers (#1980)
+
+Backend CI emits the OpenAPI document for the pull request and for `main`,
+then runs `scripts/openapi-breaking-diff.mjs`. A breaking change (removed
+path/operation/field/response, changed type, narrowed enum, or new required
+input) fails CI unless the pull request:
+
+1. has the `api-breaking` label, and
+2. adds a `.changeset/*.md` entry describing the change and migration path.
+
+To evolve an API without a breaking change:
+
+- Add new optional fields or endpoints. Never rename or retype an existing field in place.
+- Keep existing enum values and response status codes; add new ones alongside them.
+- For removals or incompatible changes, publish the replacement first and mark the old
+  field/operation deprecated in its OpenAPI description. Send `Deprecation` and `Sunset`
+  HTTP response headers on deprecated routes and keep them working for at least one
+  minor release. Then remove them in a labelled breaking change with a changeset entry.
+- Emit the spec locally with `pnpm openapi:emit -- --out /tmp/openapi.json` and check breaking
+  changes against `main` with `pnpm openapi:breaking:check base.json head.json`.
+
+## Local development doctor (#1981)
+
+Run `pnpm doctor` to check Node/pnpm/Rust versions, backend and frontend env
+schemas, Postgres/Mongo/Redis connectivity, Soroban RPC passphrase and latest
+ledger, contract WASM hashes against `contract/deployment-manifest.json`, and
+pending Prisma migrations. Each check prints a pass/warn/fail status with a fix
+hint and docs link. Use `pnpm doctor --offline` to skip network checks and
+`pnpm doctor --json` for CI output. Doctor reuses `backend/src/config/env.ts` and
+`frontend/src/shared/config/env/spec.ts`, so the checks never drift from the
+real env schemas. See `README.md` and `.github/workflows/dev-tooling-ci.yml`.
+
 ## Conventional Commits & Releases
 
 Pull request titles must follow Conventional Commits with an optional package scope:

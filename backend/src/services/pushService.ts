@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createECDH, createHmac, randomBytes } from "crypto";
 import type { PrismaClient } from "@prisma/client";
-import jwt from "jsonwebtoken";
+import { signToken } from "../config/tokenSigning";
 import { NotificationPreferencesService } from "./notificationPreferencesService";
 import { logger } from "../utils/logger";
 import { env } from "../config/env";
@@ -347,10 +347,10 @@ export class PushService {
   private buildVapidAuthHeader(endpoint: string): string {
     const vapid = this.requireVapid();
     const audience = new URL(endpoint).origin;
-    const token = jwt.sign(
+    const token = signToken(
+      "push-vapid",
       { aud: audience, exp: Math.floor(Date.now() / 1000) + 12 * 60 * 60, sub: vapid.subject },
-      vapid.privateKey,
-      { algorithm: "ES256" },
+      { signingKey: vapid.privateKey },
     );
     return `vapid t=${token}, k=${vapid.publicKey}`;
   }
