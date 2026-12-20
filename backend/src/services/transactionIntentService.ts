@@ -34,29 +34,43 @@ const INTENT_KINDS = [
 ] as const satisfies readonly IntentKind[];
 
 const CreateIntentRequestSchema = z.object({
-  idempotencyKey: z.string().trim().regex(IDEMPOTENCY_REGEX, "Invalid idempotency key format"),
+  idempotencyKey: z
+    .string()
+    .trim()
+    .regex(IDEMPOTENCY_REGEX, "Invalid idempotency key format"),
   kind: z.enum(INTENT_KINDS),
-  unsignedXdr: z.string().trim().min(20, "unsignedXdr is too short").max(200_000, "unsignedXdr is too large"),
+  unsignedXdr: z
+    .string()
+    .trim()
+    .min(20, "unsignedXdr is too short")
+    .max(200_000, "unsignedXdr is too large"),
   // #1902: join intents carry the context needed for the authoritative
   // responsible-play gate. Absent context leaves legacy callers unchanged.
-  limitContext: z.object({
-    userId: z.string().min(1),
-    arenaId: z.string().min(1),
-    asset: z.string().min(1).max(32),
-    amountAtomic: z.string().regex(/^\d+$/),
-  }).optional(),
+  limitContext: z
+    .object({
+      userId: z.string().min(1),
+      arenaId: z.string().min(1),
+      asset: z.string().min(1).max(32),
+      amountAtomic: z.string().regex(/^\d+$/),
+    })
+    .optional(),
 });
 
-const SignedXdrSchema = z.string().trim().min(20, "signedXdr is too short").max(200_000, "signedXdr is too large");
+const SignedXdrSchema = z
+  .string()
+  .trim()
+  .min(20, "signedXdr is too short")
+  .max(200_000, "signedXdr is too large");
 
-const STALE_SWEEP_STATUSES: IntentStatus[] = ["built", "awaiting_signature", "submitted"];
+const STALE_SWEEP_STATUSES: IntentStatus[] = [
+  "built",
+  "awaiting_signature",
+  "submitted",
+];
 const STALE_SWEEP_ERROR = "Intent expired before reaching a terminal status";
 
-const TERMINAL_STATUSES: ReadonlySet<TransactionIntentRecord["status"]> = new Set([
-  "confirmed",
-  "failed",
-  "expired",
-]);
+const TERMINAL_STATUSES: ReadonlySet<TransactionIntentRecord["status"]> =
+  new Set(["confirmed", "failed", "expired"]);
 
 /**
  * Raised when the caller tries to transition an intent from a status that
@@ -68,7 +82,11 @@ export class IntentStateError extends Error {
   readonly status = 409;
   readonly code = "INTENT_INVALID_STATE";
 
-  constructor(intentId: string, from: TransactionIntentRecord["status"], action: string) {
+  constructor(
+    intentId: string,
+    from: TransactionIntentRecord["status"],
+    action: string,
+  ) {
     super(`Intent ${intentId} cannot ${action} from status "${from}"`);
     this.name = "IntentStateError";
   }
@@ -89,7 +107,7 @@ export class TransactionIntentService {
 
   constructor(
     private readonly intents: TransactionIntentRepository,
-    config?: IntentConfig
+    config?: IntentConfig,
   ) {
     this.config = config ?? getIntentConfig();
   }
@@ -103,26 +121,18 @@ export class TransactionIntentService {
    */
   async createOrResumeIntent(
     input: unknown,
-    ownerWallet: string
+    ownerWallet: string,
   ): Promise<CreateIntentResult> {
-    const request = CreateIntentRequestSchema.parse(input) as CreateIntentRequest;
+    const request = CreateIntentRequestSchema.parse(
+      input,
+    ) as CreateIntentRequest;
     if (!PUBLIC_KEY_REGEX.test(ownerWallet)) {
       throw new Error("Invalid owner wallet address");
     }
 
-    // #1902: enforce personal spend/self-exclusion limits before any join
-    // intent is persisted. PlayerLimitError carries code LIMIT_EXCEEDED.
-    if (request.kind === "join_arena" && request.limitContext) {
-      const { userId, arenaId, asset, amountAtomic } = request.limitContext;
-      await playerLimitsService.assertJoinAllowed({
-        userId,
-        arenaId,
-        asset,
-        amountAtomic: BigInt(amountAtomic),
-      });
-    }
-
-    const existing = await this.intents.findByIdempotencyKey(request.idempotencyKey);
+    const existing = await this.intents.findByIdempotencyKey(
+      request.idempotencyKey,
+    );
     if (existing) {
       const resumed = await this.expireIfStale(existing);
       if (resumed.status !== "expired") {
@@ -136,13 +146,29 @@ export class TransactionIntentService {
       // rather than silently minting a second record under the same key
       // (which would collide on the unique index).
       throw new Error(
-        `Intent for idempotency key ${request.idempotencyKey} has expired; rebuild with a new idempotency key`
+        `Intent for idempotency key ${request.idempotencyKey} has expired; rebuild with a new idempotency key`,
       );
     }
 
     const now = new Date();
+    const intentId = uuidv7();
+
+    // #1902: enforce personal spend/self-exclusion limits before any join
+    // intent is persisted. Reserve the spend atomically to prevent concurrent
+    // requests from exceeding limits. PlayerLimitError carries code LIMIT_EXCEEDED.
+    if (request.kind === "join_arena" && request.limitContext) {
+      const { userId, arenaId, asset, amountAtomic } = request.limitContext;
+      await playerLimitsService.reserveSpend({
+        userId,
+        intentId,
+        arenaId,
+        asset,
+        amountAtomic: BigInt(amountAtomic),
+        expiresAt: new Date(now.getTime() + this.config.ttlMs),
+      });
+    }
     const intent: TransactionIntentRecord = {
-      id: uuidv7(),
+      id: intentId,
       idempotencyKey: request.idempotencyKey,
       kind: request.kind,
       ownerWallet,
@@ -157,6 +183,8 @@ export class TransactionIntentService {
       updatedAt: now,
       expiresAt: new Date(now.getTime() + this.config.ttlMs),
       confirmedAt: null,
+      limitContext:
+        request.kind === "join_arena" ? request.limitContext : undefined,
     };
 
     await this.intents.insert(intent);
@@ -164,7 +192,10 @@ export class TransactionIntentService {
     return { mode: "created", intent };
   }
 
-  async getIntent(intentId: string, ownerWallet: string): Promise<TransactionIntentRecord> {
+  async getIntent(
+    intentId: string,
+    ownerWallet: string,
+  ): Promise<TransactionIntentRecord> {
     const intent = await this.requireOwnedIntent(intentId, ownerWallet);
     return this.expireIfStale(intent);
   }
@@ -175,13 +206,20 @@ export class TransactionIntentService {
    * observable, and fails closed once `maxSignAttempts` is exhausted
    * rather than looping forever against a wallet that keeps rejecting.
    */
-  async markAwaitingSignature(intentId: string, ownerWallet: string): Promise<TransactionIntentRecord> {
+  async markAwaitingSignature(
+    intentId: string,
+    ownerWallet: string,
+  ): Promise<TransactionIntentRecord> {
     const intent = await this.requireOwnedIntent(intentId, ownerWallet);
     const current = await this.expireIfStale(intent);
     if (current.status === "expired") return current;
 
     if (current.status !== "built" && current.status !== "awaiting_signature") {
-      throw new IntentStateError(intentId, current.status, "move to awaiting_signature");
+      throw new IntentStateError(
+        intentId,
+        current.status,
+        "move to awaiting_signature",
+      );
     }
 
     if (current.signAttempts >= this.config.maxSignAttempts) {
@@ -190,7 +228,7 @@ export class TransactionIntentService {
         errorMessage: `Max sign attempts reached (${this.config.maxSignAttempts})`,
         updatedAt: new Date(),
       });
-      this.recordTerminal(failed);
+      await this.recordTerminal(failed);
       return failed;
     }
 
@@ -219,20 +257,27 @@ export class TransactionIntentService {
   async recordSignatureRejectedOrExpired(
     intentId: string,
     ownerWallet: string,
-    reason: "rejected" | "expired"
+    reason: "rejected" | "expired",
   ): Promise<TransactionIntentRecord> {
     const intent = await this.requireOwnedIntent(intentId, ownerWallet);
     const current = await this.expireIfStale(intent);
     if (current.status === "expired") return current;
 
     if (current.status !== "awaiting_signature") {
-      throw new IntentStateError(intentId, current.status, "record a signature failure");
+      throw new IntentStateError(
+        intentId,
+        current.status,
+        "record a signature failure",
+      );
     }
 
     intentSignRetryTotal.inc({ kind: current.kind, reason });
     return this.intents.update(intentId, {
       status: "built",
-      errorMessage: reason === "rejected" ? "Signature rejected by wallet" : "Signing window expired",
+      errorMessage:
+        reason === "rejected"
+          ? "Signature rejected by wallet"
+          : "Signing window expired",
       updatedAt: new Date(),
     });
   }
@@ -246,7 +291,7 @@ export class TransactionIntentService {
   async attachSignedXdr(
     intentId: string,
     ownerWallet: string,
-    signedXdr: string
+    signedXdr: string,
   ): Promise<TransactionIntentRecord> {
     const validatedXdr = SignedXdrSchema.parse(signedXdr);
     const intent = await this.requireOwnedIntent(intentId, ownerWallet);
@@ -254,7 +299,11 @@ export class TransactionIntentService {
     if (current.status === "expired") return current;
 
     if (current.status !== "awaiting_signature") {
-      throw new IntentStateError(intentId, current.status, "attach a signature");
+      throw new IntentStateError(
+        intentId,
+        current.status,
+        "attach a signature",
+      );
     }
 
     return this.intents.update(intentId, {
@@ -275,14 +324,20 @@ export class TransactionIntentService {
   async recordSubmissionOutcome(
     intentId: string,
     ownerWallet: string,
-    outcome: { status: "confirmed"; txHash: string } | { status: "failed"; errorMessage: string }
+    outcome:
+      | { status: "confirmed"; txHash: string }
+      | { status: "failed"; errorMessage: string },
   ): Promise<TransactionIntentRecord> {
     const intent = await this.requireOwnedIntent(intentId, ownerWallet);
     const current = await this.expireIfStale(intent);
     if (current.status === "expired") return current;
 
     if (current.status !== "submitted") {
-      throw new IntentStateError(intentId, current.status, "record a submission outcome");
+      throw new IntentStateError(
+        intentId,
+        current.status,
+        "record a submission outcome",
+      );
     }
 
     const patch =
@@ -301,7 +356,7 @@ export class TransactionIntentService {
           };
 
     const updated = await this.intents.update(intentId, patch);
-    this.recordTerminal(updated);
+    await this.recordTerminal(updated);
     return updated;
   }
 
@@ -322,7 +377,7 @@ export class TransactionIntentService {
         chunkSize,
         STALE_SWEEP_ERROR,
       );
-      for (const intent of expired) this.recordTerminal(intent);
+      for (const intent of expired) await this.recordTerminal(intent);
       expiredTotal += expired.length;
       // A short chunk means the backlog is drained for now.
       if (expired.length < chunkSize) break;
@@ -332,7 +387,10 @@ export class TransactionIntentService {
     return expiredTotal;
   }
 
-  private async requireOwnedIntent(intentId: string, ownerWallet: string): Promise<TransactionIntentRecord> {
+  private async requireOwnedIntent(
+    intentId: string,
+    ownerWallet: string,
+  ): Promise<TransactionIntentRecord> {
     const intent = await this.intents.findById(intentId);
     // Ownership and existence are indistinguishable to the caller (fail
     // closed, matching canAccessTransaction's pattern) so intent ids
@@ -343,7 +401,9 @@ export class TransactionIntentService {
     return intent;
   }
 
-  private async expireIfStale(intent: TransactionIntentRecord): Promise<TransactionIntentRecord> {
+  private async expireIfStale(
+    intent: TransactionIntentRecord,
+  ): Promise<TransactionIntentRecord> {
     if (TERMINAL_STATUSES.has(intent.status)) return intent;
     if (intent.expiresAt.getTime() > Date.now()) return intent;
 
@@ -352,13 +412,34 @@ export class TransactionIntentService {
       errorMessage: "Intent expired before reaching a terminal status",
       updatedAt: new Date(),
     });
-    this.recordTerminal(expired);
+    await this.recordTerminal(expired);
     return expired;
   }
 
-  private recordTerminal(intent: TransactionIntentRecord): void {
+  private async recordTerminal(intent: TransactionIntentRecord): Promise<void> {
+    // Handle reservation lifecycle for join intents (#1902)
+    if (intent.kind === "join_arena" && intent.limitContext) {
+      if (intent.status === "confirmed") {
+        // Convert reservation to confirmed spend
+        await playerLimitsService.confirmSpend({
+          userId: intent.limitContext.userId,
+          intentId: intent.id,
+          arenaId: intent.limitContext.arenaId,
+          asset: intent.limitContext.asset,
+          amountAtomic: intent.limitContext.amountAtomic,
+        });
+      } else {
+        // Release reservation on failure/expiry
+        await playerLimitsService.releaseReservation(intent.id);
+      }
+    }
+
     intentOutcomeTotal.inc({ kind: intent.kind, status: intent.status });
-    const latencySeconds = (intent.updatedAt.getTime() - intent.createdAt.getTime()) / 1000;
-    intentLatencySeconds.observe({ kind: intent.kind, status: intent.status }, Math.max(latencySeconds, 0));
+    const latencySeconds =
+      (intent.updatedAt.getTime() - intent.createdAt.getTime()) / 1000;
+    intentLatencySeconds.observe(
+      { kind: intent.kind, status: intent.status },
+      Math.max(latencySeconds, 0),
+    );
   }
 }

@@ -49,6 +49,13 @@ export interface TransactionIntentRecord {
   /** Server-computed: `createdAt` + the configured TTL (#1381). */
   expiresAt: Date;
   confirmedAt?: Date | null;
+  /** #1902: responsible-play context for join intents (userId, arenaId, asset, amountAtomic). */
+  limitContext?: {
+    userId: string;
+    arenaId: string;
+    asset: string;
+    amountAtomic: string;
+  } | null;
 }
 
 export interface CreateIntentRequest {
