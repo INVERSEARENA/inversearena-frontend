@@ -1,0 +1,10 @@
+{
+  "description": "Allowlisted dynamic and reserved i18n keys that static t('literal') analysis cannot resolve directly (#1964).",
+  "allowlist": [
+    "locale.*",
+    "arena.heads",
+    "arena.tails",
+    "result.rematchUnavailable",
+    "pool.*"
+  ]
+}

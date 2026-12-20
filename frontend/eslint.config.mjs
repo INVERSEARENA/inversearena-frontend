@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import i18nEslintPlugin from "./scripts/eslint-i18n-plugin.mjs";
 
 // #1598 — module boundaries (see ARCHITECTURE.md, "Frontend layout").
 // A feature may use another feature only through its public `index.ts`,
@@ -107,6 +108,26 @@ const eslintConfig = defineConfig([
     rules: {
       "no-restricted-globals": "off",
       "no-restricted-properties": "off",
+    },
+  },
+  // #1964: Guard against hardcoded JSX literal strings in internationalized UI
+  // modules. Set ESLINT_I18N_STRICT=1 to enforce across all of features/ and app/.
+  {
+    files:
+      process.env.ESLINT_I18N_STRICT === "1"
+        ? ["src/features/**/*.tsx", "src/app/**/*.tsx", "src/components/i18n/**/*.tsx"]
+        : ["src/components/i18n/**/*.tsx"],
+    ignores: ["**/__tests__/**", "**/*.test.tsx", "**/*.stories.tsx"],
+    plugins: {
+      i18n: i18nEslintPlugin,
+    },
+    rules: {
+      "i18n/no-literal-string": [
+        "error",
+        {
+          ignore: ["^XLM$", "^USDC$", "^USD$", "^APR$", "^APY$", "^SOROBAN"],
+        },
+      ],
     },
   },
 ]);

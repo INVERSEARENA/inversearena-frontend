@@ -12,7 +12,8 @@
     "test:pagination": "echo \"No dedicated pagination tests currently defined\"",
     "test:rate-limit": "node --test src/server/rate-limit/limiter.test.ts",
     "test:frontend": "jest",
-    "i18n:check": "node scripts/check-i18n-messages.mjs"
+    "i18n:check": "node scripts/check-i18n-messages.mjs",
+    "i18n:pseudo": "node scripts/generate-pseudo-locale.mjs"
   },
   "dependencies": {
     "@creit-tech/stellar-wallets-kit": "npm:@jsr/creit-tech__stellar-wallets-kit@^2.0.0-beta.9",

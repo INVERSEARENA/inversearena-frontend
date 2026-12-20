@@ -41,3 +41,6 @@ yarn-error.log*
 next-env.d.ts
 # local issue file (not for repository)
 /issues.md
+
+# Generated dev/test pseudo-locale catalog (#1964)
+/src/i18n/messages/en-XA.json
