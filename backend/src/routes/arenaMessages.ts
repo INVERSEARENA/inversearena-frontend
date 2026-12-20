@@ -17,6 +17,7 @@ const PostMessageSchema = z.object({
 
 const GetMessagesSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
+  before: z.string().optional(), // keyset cursor: "createdAt,id"
 });
 
 const ReportMessageSchema = z.object({
@@ -43,7 +44,9 @@ export function createArenaMessagesRouter(
   const router = Router({ mergeParams: true });
   const service =
     deps.service ??
-    (deps.limiter ? new ArenaMessageService({ limiter: deps.limiter }) : arenaMessageService);
+    (deps.limiter
+      ? new ArenaMessageService({ limiter: deps.limiter })
+      : arenaMessageService);
 
   router.post(
     "/:arenaId/messages",
@@ -105,9 +108,15 @@ export function createArenaMessagesRouter(
     "/:arenaId/messages",
     asyncHandler(async (req, res) => {
       const { arenaId } = req.params;
-      const { limit } = GetMessagesSchema.parse(req.query);
+      const { limit, before } = GetMessagesSchema.parse(req.query);
 
-      const messages = await service.getArenaMessages(arenaId, limit);
+      const messages = await service.getArenaMessages(arenaId, limit, before);
+
+      // Compute next cursor from the last message
+      const nextCursor =
+        messages.length > 0
+          ? `${messages[messages.length - 1].createdAt.toISOString()},${messages[messages.length - 1].id}`
+          : null;
 
       res.json({
         messages: messages.map((msg) => ({
@@ -118,6 +127,7 @@ export function createArenaMessagesRouter(
           reportCount: msg.reportCount,
           createdAt: msg.createdAt.toISOString(),
         })),
+        nextCursor,
       });
     }),
   );
@@ -148,7 +158,7 @@ export function createArenaMessagesRouter(
     "/:arenaId/messages/:messageId",
     deps.requireAuth,
     asyncHandler(async (req: AuthRequest, res) => {
-      const { messageId } = req.params;
+      const { messageId, arenaId } = req.params;
       const userId = req.wallet;
 
       if (!userId) {
@@ -160,7 +170,7 @@ export function createArenaMessagesRouter(
         return apiError(res, 403, "Forbidden");
       }
 
-      await service.muteMessage(messageId);
+      await service.muteMessage(messageId, arenaId);
 
       res.json({ success: true });
     }),

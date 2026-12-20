@@ -1,11 +1,17 @@
 import { prisma } from "../db/prisma";
-import { ArenaMessageStatus, ArenaMessageType, type ArenaMessage, type MessageReport } from "@prisma/client";
+import {
+  ArenaMessageStatus,
+  ArenaMessageType,
+  type ArenaMessage,
+  type MessageReport,
+} from "@prisma/client";
 import {
   consumeRateLimitKeys,
   getRateLimiter,
   getRoutePolicy,
   type RateLimitPolicyConfig,
 } from "@inversearena/rate-limit";
+import { publishArenaChatEvent } from "../cache/arenaPoller";
 
 const MESSAGE_MAX_LENGTH = 200;
 const REACTION_MAX_LENGTH = 2; // emoji length
@@ -40,11 +46,17 @@ function createDefaultLimiter(): ArenaChatLimiter {
       // Reactions can be budgeted separately in policy config via env overrides.
       const userPolicy: RateLimitPolicyConfig =
         messageType === ArenaMessageType.reaction
-          ? { ...getRoutePolicy("ARENA_CHAT_USER"), keyPrefix: `${getRoutePolicy("ARENA_CHAT_USER").keyPrefix}:reaction` }
+          ? {
+              ...getRoutePolicy("ARENA_CHAT_USER"),
+              keyPrefix: `${getRoutePolicy("ARENA_CHAT_USER").keyPrefix}:reaction`,
+            }
           : getRoutePolicy("ARENA_CHAT_USER");
       const arenaPolicy: RateLimitPolicyConfig =
         messageType === ArenaMessageType.reaction
-          ? { ...getRoutePolicy("ARENA_CHAT_ARENA"), keyPrefix: `${getRoutePolicy("ARENA_CHAT_ARENA").keyPrefix}:reaction` }
+          ? {
+              ...getRoutePolicy("ARENA_CHAT_ARENA"),
+              keyPrefix: `${getRoutePolicy("ARENA_CHAT_ARENA").keyPrefix}:reaction`,
+            }
           : getRoutePolicy("ARENA_CHAT_ARENA");
 
       const userLimiter = getRateLimiter(userPolicy);
@@ -104,22 +116,30 @@ export class ArenaMessageService {
       throw new Error("User not found");
     }
 
-    const decision = await this.limiter.consume({ arenaId, userId, messageType });
+    const decision = await this.limiter.consume({
+      arenaId,
+      userId,
+      messageType,
+    });
     if (!decision.allowed) {
       throw new RateLimitExceededError(decision.retryAfterSeconds);
     }
 
     // Validation
-    const maxLength = messageType === ArenaMessageType.reaction ? REACTION_MAX_LENGTH : MESSAGE_MAX_LENGTH;
+    const maxLength =
+      messageType === ArenaMessageType.reaction
+        ? REACTION_MAX_LENGTH
+        : MESSAGE_MAX_LENGTH;
     if (content.length > maxLength) {
       throw new Error(`Message exceeds maximum length of ${maxLength}`);
     }
 
     // Profanity filtering
     const filter = this.getProfanityFilter();
-    const filteredContent = messageType === ArenaMessageType.chat ? filter(content) : content;
+    const filteredContent =
+      messageType === ArenaMessageType.chat ? filter(content) : content;
 
-    return prisma.arenaMessage.create({
+    const message = await prisma.arenaMessage.create({
       data: {
         arenaId,
         userId,
@@ -128,18 +148,54 @@ export class ArenaMessageService {
         status: ArenaMessageStatus.active,
       },
     });
+
+    // Publish to stream
+    publishArenaChatEvent({
+      id: message.id,
+      arenaId,
+      type: "chat.message",
+      payload: {
+        id: message.id,
+        userId,
+        content: filteredContent,
+        messageType,
+        createdAt: message.createdAt.toISOString(),
+      },
+    });
+
+    return message;
   }
 
   async getArenaMessages(
     arenaId: string,
     limit: number = 50,
+    before?: string, // cursor format: "createdAt,id"
   ): Promise<ArenaMessage[]> {
+    const where = {
+      arenaId,
+      status: ArenaMessageStatus.active,
+    } as any;
+
+    // Keyset pagination: before cursor filters to messages created before this timestamp
+    if (before) {
+      const [createdAtStr, cursorId] = before.split(",");
+      const createdAt = new Date(createdAtStr);
+      if (!isNaN(createdAt.getTime())) {
+        where.OR = [
+          { createdAt: { lt: createdAt } },
+          {
+            AND: [
+              { createdAt: { equals: createdAt } },
+              { id: { lt: cursorId } },
+            ],
+          },
+        ];
+      }
+    }
+
     return prisma.arenaMessage.findMany({
-      where: {
-        arenaId,
-        status: ArenaMessageStatus.active,
-      },
-      orderBy: { createdAt: "desc" },
+      where,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: limit,
     });
   }
@@ -153,11 +209,28 @@ export class ArenaMessageService {
     return message?.userId ?? null;
   }
 
-  async muteMessage(messageId: string): Promise<ArenaMessage> {
-    return prisma.arenaMessage.update({
+  async muteMessage(
+    messageId: string,
+    arenaId?: string,
+  ): Promise<ArenaMessage> {
+    const message = await prisma.arenaMessage.update({
       where: { id: messageId },
       data: { status: ArenaMessageStatus.muted },
     });
+
+    // Publish removal to stream if arena is known
+    if (arenaId) {
+      publishArenaChatEvent({
+        id: messageId,
+        arenaId,
+        type: "chat.removed",
+        payload: {
+          messageId,
+        },
+      });
+    }
+
+    return message;
   }
 
   async reportMessage(
