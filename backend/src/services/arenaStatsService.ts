@@ -1,4 +1,5 @@
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
+import { prisma as defaultPrisma } from "../db/prisma";
 import { ArenaStats } from "../types/arena";
 import { getChainReaders } from "./chain";
 import {
@@ -20,7 +21,7 @@ interface VerifiedOnChainSnapshot extends OnChainArenaSnapshot {
 
 export class ArenaStatsService {
   constructor(
-    private prisma: PrismaClient,
+    private prisma: PrismaClient = defaultPrisma,
     private readonly arenaReader: Pick<ArenaReader, "getSnapshotOrThrow"> = getChainReaders().arena,
   ) {}
 

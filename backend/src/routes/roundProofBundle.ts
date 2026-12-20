@@ -7,7 +7,7 @@
  */
 
 import { Router, type RequestHandler } from "express";
-import { prisma } from "../db/prisma";
+import { withPrisma } from "../services/boundServices";
 import {
   RoundProofBundleService,
   RoundNotResolvedError,
@@ -20,7 +20,7 @@ import { CacheKeys, cacheTTL } from "../cache/cacheService";
 
 export function createRoundProofBundleRouter(
   authMiddleware: RequestHandler,
-  proofBundleService: RoundProofBundleService = new RoundProofBundleService(prisma),
+  proofBundleService: RoundProofBundleService = withPrisma(RoundProofBundleService)(),
 ): Router {
   const router = Router();
 

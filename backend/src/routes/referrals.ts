@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { asyncHandler } from "../middleware/validate";
 import type { RequestHandler } from "express";
-import { prisma } from "../db/prisma";
+import { withPrisma } from "../services/boundServices";
 import { ReferralService } from "../services/referralService";
 import { apiError } from "../utils/apiError";
 import { z } from "zod";
@@ -20,7 +20,7 @@ export function createReferralsRouter(
   rewardBps = 500,
 ): Router {
   const router = Router();
-  const referralService = new ReferralService(prisma, rewardBps, paymentService, transactions);
+  const referralService = withPrisma(ReferralService)(rewardBps, paymentService, transactions);
 
   /**
    * GET /api/referrals/code

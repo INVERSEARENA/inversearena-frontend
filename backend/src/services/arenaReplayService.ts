@@ -5,7 +5,8 @@
  * Ensures the same ledger range always returns the same ordered replay.
  */
 
-import { PrismaClient, type Round, type EliminationLog } from "@prisma/client";
+import type { PrismaClient, Round, EliminationLog } from "@prisma/client";
+import { prisma as defaultPrisma } from "../db/prisma";
 
 export interface ReplayEvent {
   id: string;
@@ -24,7 +25,11 @@ export interface ArenaReplayResult {
 }
 
 export class ArenaReplayService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(private prisma: PrismaClient = defaultPrisma) {}
+
+  async arenaExists(arenaId: string): Promise<boolean> {
+    return (await this.prisma.arena.findUnique({ where: { id: arenaId }, select: { id: true } })) !== null;
+  }
 
   /**
    * Get ordered replay events for an arena within a ledger range.

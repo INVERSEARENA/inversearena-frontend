@@ -579,6 +579,15 @@ pub enum ArenaError {
     /// Returned when joining a 1v1 challenge that was sent to someone else
     /// (#1925).
     NotInvited = 52,
+
+    /// Returned by `join_arena`, `join_arena_for` and `start_round` while the
+    /// factory registry lists the arena's vault, oracle or stake token as
+    /// `Disabled` (#1973). The arena can then be wound down with `wind_down`.
+    DependencyDisabled = 53,
+
+    /// Returned by `wind_down` when none of the arena's vault, oracle or
+    /// stake token is `Disabled` (#1973), so there is nothing to wind down.
+    WindDownNotRequired = 54,
 }
 
 /// Stage of the paged `resolve_round` pipeline (#1639).

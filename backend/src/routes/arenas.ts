@@ -9,7 +9,7 @@ import { asyncHandler } from "../middleware/validate";
 import { cacheMiddleware } from "../middleware/cache";
 import { publicCache } from "../middleware/cachePolicy";
 import { CacheKeys, cacheTTL } from "../cache/cacheService";
-import { prisma } from "../db/prisma";
+import { withPrisma } from "../services/boundServices";
 import { ArenaService } from "../services/arenaService";
 import { ArenaQueryService } from "../services/arenaQueryService";
 import { ArenaParticipantsService } from "../services/arenaParticipantsService";
@@ -60,29 +60,28 @@ const EvidenceParamsSchema = z.object({
 
 export function createArenasRouter(authMiddleware: RequestHandler): Router {
   const router = Router();
-  const arenaService = new ArenaService(prisma);
-  const arenaQueryService = new ArenaQueryService(prisma);
-  const arenaParticipantsService = new ArenaParticipantsService(prisma);
-  const arenaStatsService = new ArenaStatsService(prisma);
-  const arenaYieldService = new ArenaYieldService(prisma);
-  const eligibilityService = new ParticipantEligibilityService(prisma);
-  const stakeService = new ActiveStakeLimitsService(prisma);
-  const arenaHealthService = new ArenaHealthService(prisma);
-  const rematchService = new RematchService(prisma);
+  const arenaService = withPrisma(ArenaService)();
+  const arenaQueryService = withPrisma(ArenaQueryService)();
+  const arenaParticipantsService = withPrisma(ArenaParticipantsService)();
+  const arenaStatsService = new ArenaStatsService();
+  const arenaYieldService = withPrisma(ArenaYieldService)();
+  const eligibilityService = withPrisma(ParticipantEligibilityService)();
+  const stakeService = withPrisma(ActiveStakeLimitsService)();
+  const arenaHealthService = withPrisma(ArenaHealthService)();
+  const rematchService = withPrisma(RematchService)();
 
   let roundService: RoundService | undefined;
   function getRoundService(): RoundService {
-    if (!roundService) roundService = new RoundService(prisma);
+    if (!roundService) roundService = withPrisma(RoundService)();
     return roundService;
   }
 
   let disputeEvidenceService: DisputeEvidenceService | undefined;
   function getDisputeEvidenceService(): DisputeEvidenceService {
     if (!disputeEvidenceService) {
-      disputeEvidenceService = new DisputeEvidenceService(
-        prisma,
+      disputeEvidenceService = withPrisma(DisputeEvidenceService)(
         getRoundService(),
-        new CancellationRecoveryService(prisma),
+        withPrisma(CancellationRecoveryService)(),
       );
     }
     return disputeEvidenceService;

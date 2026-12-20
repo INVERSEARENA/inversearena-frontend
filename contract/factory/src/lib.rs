@@ -564,6 +564,25 @@ impl FactoryContract {
         FactoryStorage::live_use(&env, &kind, &address)
     }
 
+    /// Whether any of an arena's three integrations is `Disabled` (#1973).
+    ///
+    /// Arenas call this at `join_arena` / `start_round` and in `wind_down`.
+    /// `Deprecated` does not count: deprecation only stops new pools, and
+    /// arenas already on the entry stay settleable (#1688). An entry that
+    /// predates the lifecycle reads as `Active`, so legacy integrations are
+    /// never reported disabled. Three keyed reads, O(1).
+    pub fn dependency_disabled(env: Env, vault: Address, oracle: Address, token: Address) -> bool {
+        [
+            (RegistryKind::Vault, vault),
+            (RegistryKind::Oracle, oracle),
+            (RegistryKind::Token, token),
+        ]
+        .iter()
+        .any(|(kind, address)| {
+            matches!(Self::lifecycle_of(&env, kind, address).state, RegistryState::Disabled)
+        })
+    }
+
     /// Returns up to 50 supported tokens starting at the requested offset.
     pub fn list_supported_tokens(env: Env, offset: u32, limit: u32) -> Vec<Address> {
         FactoryStorage::list_supported_tokens(&env, offset, limit)
