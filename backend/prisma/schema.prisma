@@ -34,6 +34,7 @@ model User {
   referralRewards        ReferralReward[]        @relation("ReferralRewardsReceived")
   playerLimits           PlayerLimits?
   playerSpendEntries     PlayerSpendEntry[]
+  playerSpendReservations PlayerSpendReservation[]
 
   @@map("users")
 }
@@ -895,6 +896,26 @@ model PlayerSpendEntry {
   @@index([userId, asset, createdAt])
   @@index([userId, createdAt])
   @@map("player_spend_entries")
+}
+
+// Atomic reservations for pending join intents. Tracks reserved stake against
+// user's budget to prevent concurrent intents from exceeding limits. Reservations
+// are released on intent expiry/failure, or converted to PlayerSpendEntry on
+// confirmation. (#1902)
+model PlayerSpendReservation {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  intentId     String   @unique @map("intent_id")
+  arenaId      String   @map("arena_id")
+  asset        String
+  amountAtomic BigInt   @map("amount_atomic")
+  createdAt    DateTime @default(now()) @map("created_at")
+  expiresAt    DateTime @map("expires_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, asset, expiresAt])
+  @@map("player_spend_reservations")
 }
 
 // Fee-sponsorship audit trail (#1883). Redis holds the live tokens; this row is
