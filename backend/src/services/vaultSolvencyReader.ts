@@ -28,7 +28,12 @@ import {
 } from "./sorobanViewReader";
 
 /** Payout statuses that still represent an unsettled obligation. */
-const OPEN_PAYOUT_STATUSES = ["built", "queued", "awaiting_signature", "submitted"] as const;
+const OPEN_PAYOUT_STATUSES = [
+  "built",
+  "queued",
+  "awaiting_signature",
+  "submitted",
+] as const;
 
 /** The slice of the payout repository the reader needs. */
 export interface PayoutObligationSource {
@@ -67,7 +72,7 @@ export async function loadArenaObligations(
  * would assert solvency it cannot verify, so the worker stays unwired rather
  * than reporting fabricated coverage ratios.
  */
-export function createVaultSolvencySnapshotProviderFromEnv(
+export async function createVaultSolvencySnapshotProviderFromEnv(
   source: PayoutObligationSource,
 ): (() => Promise<VaultSolvencySnapshot[]>) | null {
   const vaultContractId = env.RWA_VAULT_CONTRACT_ID;
@@ -83,7 +88,10 @@ export function createVaultSolvencySnapshotProviderFromEnv(
     const obligations = await loadArenaObligations(source);
     const snapshots: VaultSolvencySnapshot[] = [];
     for (const obligation of obligations) {
-      let balanceAtomic = 0n;
+      let balanceAtomic: bigint | null = null;
+      let status: "solvent" | "insolvent" | "unknown" = "solvent";
+      let coverageRatio: number | null = null;
+
       try {
         const read = await callContractView(
           config,
@@ -92,23 +100,31 @@ export function createVaultSolvencySnapshotProviderFromEnv(
           [new Address(obligation.arenaId)],
         );
         balanceAtomic = viewResultToBigInt(read);
+
+        // Calculate coverage ratio and solvency status
+        coverageRatio =
+          obligation.liabilitiesAtomic === 0n
+            ? Infinity
+            : Number(balanceAtomic) / Number(obligation.liabilitiesAtomic);
+
+        status = coverageRatio < 1.0 ? "insolvent" : "solvent";
       } catch (error) {
-        // An unreadable balance must not be reported as zero holdings: emit
-        // the snapshot with zero so coverage flags as critical and the worker
-        // proposes a bounded cover only from the verified liability side.
+        // An unreadable balance is marked as unknown: do not propose covers
+        // until the balance is readable. Raise an alert for operator review.
         logger.error(
           { arenaId: obligation.arenaId, error },
-          "VaultSolvencyReader: vault balance read failed",
+          "VaultSolvencyReader: vault balance read failed — marking snapshot as unknown",
         );
+        status = "unknown";
+        coverageRatio = null;
       }
+
       snapshots.push({
         arenaId: obligation.arenaId,
         balance: balanceAtomic,
         liabilities: obligation.liabilitiesAtomic,
-        coverageRatio:
-          obligation.liabilitiesAtomic === 0n
-            ? Infinity
-            : Number(balanceAtomic) / Number(obligation.liabilitiesAtomic),
+        coverageRatio,
+        status,
         checkedAt: new Date(),
       });
     }

@@ -4,6 +4,9 @@ use soroban_sdk::{contracterror, contracttype};
 /// UTC day boundaries derived from the ledger timestamp (#1901).
 pub const DAY_SECONDS: u64 = 86_400;
 
+/// Timelock delay for admin withdrawals (3 days in ledger seconds).
+pub const WITHDRAWAL_TIMELOCK_SECONDS: u64 = 259_200;
+
 /// Maximum per-arena cap an admin may configure, in token base units. A cap
 /// above this is almost certainly a mis-entered decimal amount; refusing it
 /// keeps a typo from disabling the per-arena guard entirely.
@@ -39,4 +42,14 @@ pub enum ReserveError {
     ArithmeticOverflow = 9,
     /// No pending admin transfer has been proposed.
     NoPendingAdmin = 10,
+    /// The arena is not registered with the factory.
+    UnregisteredArena = 11,
+    /// The arena has no shortfall.
+    NoShortfall = 12,
+    /// A pending withdrawal has already been proposed for the given admin.
+    WithdrawalAlreadyPending = 13,
+    /// No pending withdrawal to execute.
+    NoPendingWithdrawal = 14,
+    /// The timelock period has not elapsed for the pending withdrawal.
+    WithdrawalTimelocked = 15,
 }

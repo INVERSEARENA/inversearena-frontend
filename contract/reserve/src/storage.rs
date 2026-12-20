@@ -5,6 +5,14 @@ pub(crate) const PERSISTENT_TTL_THRESHOLD: u32 = 518_400;
 pub(crate) const PERSISTENT_TTL_EXTEND_TO: u32 = 6_307_200;
 
 #[contracttype]
+#[derive(Clone, Debug)]
+pub struct PendingWithdrawal {
+    pub recipient: Address,
+    pub amount: i128,
+    pub proposed_at: u64,
+}
+
+#[contracttype]
 pub enum DataKey {
     /// Protocol admin (governance).
     Admin,
@@ -22,6 +30,10 @@ pub enum DataKey {
     ArenaCovered(Address),
     /// Cumulative cover delivered during one UTC day (timestamp / DAY_SECONDS).
     DayCovered(u64),
+    /// Factory contract address for arena registry verification.
+    Factory,
+    /// Pending withdrawal proposal: (recipient, amount, proposed_at_timestamp).
+    PendingWithdrawal,
 }
 
 pub struct ReserveStorage;
@@ -126,5 +138,29 @@ impl ReserveStorage {
 
     pub fn save_day_covered(env: &Env, day: u64, amount: i128) {
         Self::set(env, &DataKey::DayCovered(day), &amount);
+    }
+
+    // ── factory registry ──────────────────────────────────────────────────────
+
+    pub fn save_factory(env: &Env, factory: &Address) {
+        Self::set(env, &DataKey::Factory, factory);
+    }
+
+    pub fn load_factory(env: &Env) -> Result<Address, ReserveError> {
+        Self::get(env, &DataKey::Factory).ok_or(ReserveError::NotInitialized)
+    }
+
+    // ── withdrawal proposal ───────────────────────────────────────────────────
+
+    pub fn save_pending_withdrawal(env: &Env, withdrawal: &PendingWithdrawal) {
+        Self::set(env, &DataKey::PendingWithdrawal, withdrawal);
+    }
+
+    pub fn load_pending_withdrawal(env: &Env) -> Option<PendingWithdrawal> {
+        Self::get(env, &DataKey::PendingWithdrawal)
+    }
+
+    pub fn delete_pending_withdrawal(env: &Env) {
+        env.storage().persistent().remove(&DataKey::PendingWithdrawal);
     }
 }

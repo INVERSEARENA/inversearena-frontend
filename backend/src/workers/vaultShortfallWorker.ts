@@ -62,13 +62,21 @@ export const vaultShortfallCoverProposedAtomic = new Gauge({
   registers: [register],
 });
 
+export const vaultSolvencyReadFailuresTotal = new Counter({
+  name: "vault_solvency_read_failures_total",
+  help: "Total number of unreadable vault balance errors",
+  labelNames: ["arena_id"],
+  registers: [register],
+});
+
 // ── Types ──────────────────────────────────────────────────────────────────────
 
 export interface VaultSolvencySnapshot {
   arenaId: string;
-  balance: bigint;
+  balance: bigint | null;
   liabilities: bigint;
-  coverageRatio: number;
+  coverageRatio: number | null;
+  status: "solvent" | "insolvent" | "unknown";
   checkedAt: Date;
 }
 
@@ -116,17 +124,26 @@ export function coverCapConfig(): CoverCapConfig {
 /**
  * Propose the cover amount for one snapshot (#1901).
  *
- * Cap precedence: per-arena cap first (the arena's lifetime bound), then the
- * per-day cap, then the reserve's funded balance. A shortfall arena with no
- * caps configured still gets a proposal clamped to the shortfall itself, so
- * the reserve contract's own guards stay the authoritative limit.
+ * Returns null if the snapshot status is "unknown" (unreadable balance) or
+ * if there is no shortfall. Cap precedence: per-arena cap first (the arena's
+ * lifetime bound), then the per-day cap, then the reserve's funded balance.
+ * A shortfall arena with no caps configured still gets a proposal clamped to
+ * the shortfall itself, so the reserve contract's own guards stay the
+ * authoritative limit.
  */
 export function proposeCoverAmount(
   snapshot: VaultSolvencySnapshot,
   caps: CoverCapConfig = coverCapConfig(),
   coveredTodayAtomic: bigint = 0n,
 ): ShortfallCoverProposal | null {
-  const shortfall = snapshot.liabilities - snapshot.balance;
+  // Never propose covers for unknown snapshots (unreadable balance).
+  if (snapshot.status === "unknown") {
+    return null;
+  }
+
+  // balance and coverageRatio are guaranteed non-null when status != "unknown"
+  const balance = snapshot.balance!;
+  const shortfall = snapshot.liabilities - balance;
   if (shortfall <= 0n) return null;
 
   let proposed = shortfall;
@@ -173,36 +190,70 @@ function shouldAlert(key: string): boolean {
 
 // ── Core solvency check ────────────────────────────────────────────────────────
 
-export function computeCoverageRatio(balance: bigint, liabilities: bigint): number {
+export function computeCoverageRatio(
+  balance: bigint,
+  liabilities: bigint,
+): number {
   if (liabilities === 0n) return Infinity;
   return Number(balance) / Number(liabilities);
 }
 
 export function evaluateSolvency(snapshot: VaultSolvencySnapshot): void {
-  const { arenaId, coverageRatio } = snapshot;
+  const { arenaId, status, coverageRatio } = snapshot;
 
-  vaultCoverageRatio.set({ arena_id: arenaId }, coverageRatio);
-
-  if (coverageRatio < CRIT_THRESHOLD) {
-    const key = `crit:${arenaId}`;
+  // For unknown snapshots, raise an alert and do not update metrics
+  if (status === "unknown") {
+    const key = `unknown:${arenaId}`;
     if (shouldAlert(key)) {
-      vaultShortfallAlertsTotal.inc({ arena_id: arenaId, severity: "critical" });
+      vaultSolvencyReadFailuresTotal.inc({ arena_id: arenaId });
       logger.error(
-        { arenaId, coverageRatio, balance: snapshot.balance, liabilities: snapshot.liabilities },
-        "CRITICAL: vault coverage ratio below 1.0 — vault is insolvent"
+        { arenaId, status },
+        "ALERT: vault balance unreadable — cannot determine solvency",
       );
       reportErrorToSentry(
-        new Error(`Vault ${arenaId} insolvent: coverage=${coverageRatio.toFixed(4)}`),
-        { arenaId, coverageRatio, balance: snapshot.balance.toString() }
+        new Error(`Vault ${arenaId} balance unreadable: solvency_read_failed`),
+        { arenaId, status },
       );
     }
-  } else if (coverageRatio < WARN_THRESHOLD) {
+    return;
+  }
+
+  // coverageRatio is guaranteed non-null for solvent/insolvent statuses
+  const ratio = coverageRatio!;
+  vaultCoverageRatio.set({ arena_id: arenaId }, ratio);
+
+  if (ratio < CRIT_THRESHOLD) {
+    const key = `crit:${arenaId}`;
+    if (shouldAlert(key)) {
+      vaultShortfallAlertsTotal.inc({
+        arena_id: arenaId,
+        severity: "critical",
+      });
+      logger.error(
+        {
+          arenaId,
+          coverageRatio: ratio,
+          balance: snapshot.balance,
+          liabilities: snapshot.liabilities,
+        },
+        "CRITICAL: vault coverage ratio below 1.0 — vault is insolvent",
+      );
+      reportErrorToSentry(
+        new Error(`Vault ${arenaId} insolvent: coverage=${ratio.toFixed(4)}`),
+        {
+          arenaId,
+          coverageRatio: ratio,
+          balance: snapshot.balance?.toString(),
+        },
+      );
+    }
+  } else if (ratio < WARN_THRESHOLD) {
     const key = `warn:${arenaId}`;
     if (shouldAlert(key)) {
       vaultShortfallAlertsTotal.inc({ arena_id: arenaId, severity: "warning" });
       logger.warn(
-        { arenaId, coverageRatio },
-        "WARNING: vault coverage ratio below warning threshold"
+        { arenaId, coverageRatio: ratio },
+        "WARNING: vault coverage ratio below warning threshold",
       );
     }
   }
@@ -218,7 +269,7 @@ export function ingestShortfallEvent(event: ShortfallEvent): void {
 
   logger.warn(
     { event },
-    `Shortfall event received: ${event.type} for arena ${event.arenaId}`
+    `Shortfall event received: ${event.type} for arena ${event.arenaId}`,
   );
 }
 
@@ -265,7 +316,9 @@ export class VaultShortfallWorker {
         : undefined;
       const caps: CoverCapConfig = {
         ...coverCapConfig(),
-        ...(reserveState ? { reserveBalanceAtomic: reserveState.balanceAtomic } : {}),
+        ...(reserveState
+          ? { reserveBalanceAtomic: reserveState.balanceAtomic }
+          : {}),
       };
       const coveredToday = reserveState?.coveredTodayAtomic ?? 0n;
 
@@ -301,7 +354,10 @@ export class VaultShortfallWorker {
           );
         });
       }
-      logger.debug({ count: snapshots.length }, "VaultShortfallWorker: solvency check complete");
+      logger.debug(
+        { count: snapshots.length },
+        "VaultShortfallWorker: solvency check complete",
+      );
     } catch (err) {
       logger.error({ err }, "VaultShortfallWorker: solvency check failed");
       reportErrorToSentry(err instanceof Error ? err : new Error(String(err)));
