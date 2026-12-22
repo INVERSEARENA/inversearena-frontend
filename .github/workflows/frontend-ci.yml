@@ -1,20 +1,77 @@
 name: Frontend CI
 
+permissions:
+  contents: read
+  pull-requests: write
+
 on:
   push:
     branches: ["main"]
     paths:
       - "frontend/**"
-      - "scripts/env-example*.ts"
+      - "backend/**"
+      - "packages/**"
+      - "tools/**"
+      - "scripts/**"
+      - "knip.json"
+      - "knip-baseline.json"
+      - "package.json"
+      - "package-lock.json"
       - ".github/workflows/frontend-ci.yml"
   pull_request:
     branches: ["main"]
     paths:
       - "frontend/**"
-      - "scripts/env-example*.ts"
+      - "backend/**"
+      - "packages/**"
+      - "tools/**"
+      - "scripts/**"
+      - "knip.json"
+      - "knip-baseline.json"
+      - "package.json"
+      - "package-lock.json"
       - ".github/workflows/frontend-ci.yml"
 
 jobs:
+  unused-code:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.x"
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+
+      - name: Install Knip
+        run: npm ci
+
+      - name: Check unused code baseline
+        id: knip
+        continue-on-error: true
+        run: npm run knip:check
+
+      - name: Comment new Knip findings
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = '.github/knip-summary.md';
+            if (!fs.existsSync(path)) return;
+            const body = fs.readFileSync(path, 'utf8');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
+
+      - name: Fail on new unused code
+        if: steps.knip.outcome == 'failure'
+        run: exit 1
+
   typecheck-and-test:
     runs-on: ubuntu-latest
     defaults:

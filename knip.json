@@ -1,0 +1,37 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "frontend/src/app/**/{page,layout,loading,error,template,default,not-found,route}.tsx",
+    "frontend/src/app/**/{page,layout,loading,error,template,default,not-found,route}.ts",
+    "frontend/src/app/**/opengraph-image.tsx",
+    "frontend/src/app/**/icon.tsx",
+    "backend/src/server.ts",
+    "backend/src/routes/worker.ts",
+    "backend/prisma/seed.ts",
+    "backend/scripts/*.ts",
+    "backend/src/scripts/*.ts",
+    "packages/rate-limit/src/**/*.ts",
+    "tools/ops-cli/src/cli.ts",
+    "scripts/*.ts",
+    "scripts/*.mjs"
+  ],
+  "project": [
+    "frontend/src/**/*.{ts,tsx}",
+    "backend/src/**/*.{ts,tsx}",
+    "backend/scripts/**/*.{ts,tsx}",
+    "backend/prisma/**/*.ts",
+    "packages/rate-limit/src/**/*.{ts,tsx}",
+    "tools/ops-cli/src/**/*.{ts,tsx}",
+    "scripts/**/*.{ts,tsx,mjs}"
+  ],
+  "ignore": [
+    "frontend/src/**/*.test.{ts,tsx}",
+    "frontend/src/**/__tests__/**",
+    "backend/tests/**",
+    "tools/ops-cli/test/**",
+    "packages/rate-limit/**/*.test.ts"
+  ],
+  "ignoreDependencies": [
+    "@types/*"
+  ]
+}

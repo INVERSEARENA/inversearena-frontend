@@ -1,5 +1,29 @@
 # Contributing to InverseArena
 
+## Unused code and public exports
+
+We use Knip to prevent unused files, exports, and dependencies from accumulating in the frontend, backend, shared packages, scripts, and tools.
+
+Before merging, run:
+
+```bash
+npm run knip:check
+```
+
+If a finding is part of an intentional public API, mark it in `knip.json` rather than adding a broad ignore:
+
+- Add a package entry or project entry for the public module or CLI surface.
+- Add a narrow `ignoreExportsUsedIn` entry or `ignoreDependencies` entry only when the export/dependency is intentionally external.
+- Add test-only utilities to the relevant test entry configuration instead of ignoring the whole package.
+
+Commit baseline updates only when the public API or configuration intentionally changes:
+
+```bash
+npm run knip:baseline
+```
+
+CI compares current Knip findings with `knip-baseline.json`. New findings fail the build and appear in the pull request summary.
+
 ## Smart Contract Code Review Checklist
 
 Every PR that touches a contract function which moves funds (transfers tokens,

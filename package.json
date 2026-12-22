@@ -1,0 +1,12 @@
+{
+  "name": "inversearena-workspace",
+  "private": true,
+  "scripts": {
+    "knip": "knip --reporter json",
+    "knip:baseline": "node scripts/check-knip-baseline.mjs --update",
+    "knip:check": "node scripts/check-knip-baseline.mjs"
+  },
+  "devDependencies": {
+    "knip": "^5.61.3"
+  }
+}
