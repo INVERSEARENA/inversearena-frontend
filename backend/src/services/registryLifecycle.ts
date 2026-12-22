@@ -23,9 +23,11 @@
  * legacy entry): the integration is treated as active rather than silently
  * withdrawn, so a read outage can never look like a deprecation.
  */
-import { Address } from "@stellar/stellar-sdk";
+import { Address, xdr } from "@stellar/stellar-sdk";
+import type { PrismaClient } from "@prisma/client";
 import { env } from "../config/env";
-import { readContractView } from "./onChainReader";
+import { getConfiguredNetwork } from "../config/network";
+import { getChainReaders } from "./chain";
 
 /** Mirrors the factory contract's `RegistryState` enum (#1688). */
 export type RegistryLifecycleState = "Active" | "Deprecated" | "Disabled";
@@ -116,8 +118,7 @@ export async function readRegistryRevision(factoryContractId?: string): Promise<
   const contractId = factoryContractId ?? env.ARENA_FACTORY_CONTRACT_ID;
   if (!contractId) return 0;
   try {
-    const value = await readContractView(contractId, "get_registry_revision");
-    return Number(value as bigint | number);
+    return await getChainReaders().client.call(contractId, "get_registry_revision", [], Number);
   } catch {
     return 0;
   }
@@ -165,10 +166,12 @@ export async function readRegistryLifecycle(input: {
   const entries = await Promise.all(
     requested.map(async ({ kind, address }) => {
       try {
-        const raw = await readContractView(contractId, LIFECYCLE_VIEW[kind], [
-          new Address(address).toScVal(),
-        ]);
-        return decodeEntry(kind, address, raw);
+        return await getChainReaders().client.call(
+          contractId,
+          LIFECYCLE_VIEW[kind],
+          () => [new Address(address).toScVal()],
+          (raw) => decodeEntry(kind, address, raw),
+        );
       } catch {
         // The factory could not answer for this entry: treat it as active
         // (an unknown legacy entry), never as withdrawn.
@@ -203,4 +206,128 @@ export function lifecycleStateOf(
   if (!snapshot || !address) return "Active";
   const entry = snapshot.entries.find((candidate) => candidate.kind === kind && candidate.address === address);
   return entry?.state ?? "Active";
+}
+
+// ── #1973: wind-down of live arenas on a disabled dependency ──────────────
+
+/** `RegistryKind` variant names, as the factory's `count_live_pools_using` takes them. */
+const REGISTRY_KIND_VARIANT: Record<RegistryKind, string> = {
+  token: "Token",
+  vault: "Vault",
+  oracle: "Oracle",
+};
+
+/** How many live pools the factory still tracks against an integration. */
+export async function readLivePoolsUsing(
+  kind: RegistryKind,
+  address: string,
+  factoryContractId: string | undefined = env.ARENA_FACTORY_CONTRACT_ID,
+): Promise<number> {
+  if (!factoryContractId) return 0;
+  return getChainReaders().client.call(
+    factoryContractId,
+    "count_live_pools_using",
+    () => [xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(REGISTRY_KIND_VARIANT[kind])]), new Address(address).toScVal()],
+    Number,
+  );
+}
+
+/** A live arena that has at least one disabled integration. */
+export interface WindDownCandidate {
+  arenaId: string;
+  disabled: Array<{ kind: RegistryKind; address: string; reason: string }>;
+}
+
+export interface WindDownReport {
+  affected: WindDownCandidate[];
+  /** The factory's own tracked-pool count for each disabled integration. */
+  exposure: Array<{ kind: RegistryKind; address: string; livePools: number | null }>;
+}
+
+/** Arena rows read per database round trip. */
+const SCAN_PAGE_SIZE = 200;
+const LIVE_ARENA_STATUSES = ["ACTIVE", "PENDING"];
+
+/**
+ * Live arenas whose vault, oracle or stake token the registry has disabled.
+ *
+ * Keyset-paged over the live arenas of the configured network, so memory stays
+ * O(page). Each arena costs one `get_pool_config` read; registry reads are
+ * shared through the snapshot cache, so a registry shared by many arenas is
+ * read once per TTL. An unreadable registry or arena is skipped, never
+ * reported as affected: a read outage must not cancel anyone's game.
+ */
+export async function findArenasToWindDown(prisma: Pick<PrismaClient, "arena">): Promise<WindDownReport> {
+  const affected: WindDownCandidate[] = [];
+  const seen = new Map<string, { kind: RegistryKind; address: string }>();
+  let after: string | undefined;
+
+  for (;;) {
+    const page = await prisma.arena.findMany({
+      where: { network: getConfiguredNetwork(), status: { in: LIVE_ARENA_STATUSES } },
+      select: { id: true },
+      orderBy: { id: "asc" },
+      take: SCAN_PAGE_SIZE,
+      ...(after ? { cursor: { id: after }, skip: 1 } : {}),
+    });
+
+    for (const { id } of page) {
+      try {
+        const config = await getChainReaders().arena.getPoolConfig(id);
+        const snapshot = await readRegistryLifecycle({
+          token: config.stakeToken,
+          vault: config.yieldVault,
+          oracle: config.oracleContract,
+        });
+        const disabled = snapshot.entries.filter((entry) => entry.state === "Disabled");
+        if (!snapshot.available || disabled.length === 0) continue;
+        affected.push({
+          arenaId: id,
+          disabled: disabled.map(({ kind, address, reason }) => ({ kind, address, reason })),
+        });
+        for (const { kind, address } of disabled) seen.set(`${kind}:${address}`, { kind, address });
+      } catch {
+        // Unreadable arena: leave it for the next scan.
+      }
+    }
+
+    if (page.length < SCAN_PAGE_SIZE) break;
+    after = page[page.length - 1]!.id;
+  }
+
+  const exposure = await Promise.all(
+    [...seen.values()].map(async ({ kind, address }) => ({
+      kind,
+      address,
+      livePools: await readLivePoolsUsing(kind, address).catch(() => null),
+    })),
+  );
+  return { affected, exposure };
+}
+
+export interface WindDownProgress extends WindDownCandidate {
+  outcome: "submitted" | "failed";
+  error?: string;
+}
+
+/**
+ * Drive `wind_down` for each affected arena through `submit` (the keeper's
+ * signer). One failure never stops the rest: the arena stays `failed` in the
+ * returned progress and is picked up again by the next scan, since
+ * `wind_down` is idempotent in effect (a cancelled arena refuses a second call).
+ */
+export async function windDownArenas(
+  candidates: WindDownCandidate[],
+  submit: (arenaId: string) => Promise<void>,
+): Promise<WindDownProgress[]> {
+  const progress: WindDownProgress[] = [];
+  for (const candidate of candidates) {
+    try {
+      await submit(candidate.arenaId);
+      progress.push({ ...candidate, outcome: "submitted" });
+    } catch (error) {
+      progress.push({ ...candidate, outcome: "failed", error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return progress;
 }

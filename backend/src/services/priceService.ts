@@ -4,11 +4,12 @@
  * Reads prices from an on-chain oracle contract, caches them with a staleness
  * flag, and exposes helpers for embedding fiat equivalents in API responses.
  *
- * The source interface is pluggable: the first implementation uses a Stellar
- * contract (configured by PRICE_ORACLE_CONTRACT_ID) that exposes `lastprice`
- * and `decimals` matching the SEP-40 / Reflector interface. Any other source
- * can be substituted by implementing PriceOracleSource.
+ * Cache TTL is based on fetch time (`fetchedAt`). Oracle time (`oracleTimestamp`)
+ * is used only to flag stale readings. Concurrent misses for the same asset
+ * share one in-flight source call.
  */
+
+import { BoundedCache } from "../utils/boundedCache";
 
 export interface PriceOracleSource {
   lastprice(assetCode: string): Promise<{ price: bigint; decimals: number; timestamp: number } | null>;
@@ -19,12 +20,24 @@ export interface CachedPrice {
   priceUsd: number;
   decimals: number;
   computedAt: number;
+  fetchedAt: number;
+  oracleTimestamp: number;
   stale: boolean;
 }
 
 export interface PriceServiceOptions {
   ttlSeconds?: number;
   staleAfterSeconds?: number;
+  redis?: {
+    get(key: string): Promise<string | null>;
+    set(key: string, value: string, ttlSeconds: number): Promise<void>;
+  };
+}
+
+export interface PriceServiceMetrics {
+  sourceCalls: Record<string, number>;
+  cacheHits: number;
+  cacheMisses: number;
 }
 
 const DEFAULT_TTL_SECONDS = 300;
@@ -32,8 +45,11 @@ const DEFAULT_STALE_AFTER_SECONDS = 600;
 
 export class PriceService {
   private cache: BoundedCache<string, CachedPrice>;
+  private inflight = new Map<string, Promise<CachedPrice | null>>();
   private readonly ttlSeconds: number;
   private readonly staleAfterSeconds: number;
+  private readonly redis?: PriceServiceOptions["redis"];
+  readonly metrics: PriceServiceMetrics = { sourceCalls: {}, cacheHits: 0, cacheMisses: 0 };
 
   constructor(
     private readonly source: PriceOracleSource,
@@ -46,36 +62,95 @@ export class PriceService {
       ttlMs: this.ttlSeconds * 1000,
       name: "price",
     });
+    this.redis = options.redis;
+  }
+
+  private jitteredTtl(): number {
+    const jitter = Math.floor(this.ttlSeconds * 0.1 * Math.random());
+    return this.ttlSeconds + jitter;
+  }
+
+  private isFresh(entry: CachedPrice, now: number): boolean {
+    return now - entry.fetchedAt < this.ttlSeconds;
+  }
+
+  private withStaleFlag(entry: CachedPrice, now: number): CachedPrice {
+    return {
+      ...entry,
+      stale: now - entry.oracleTimestamp >= this.staleAfterSeconds,
+    };
   }
 
   async getPrice(assetCode: string): Promise<CachedPrice | null> {
     const now = Math.floor(Date.now() / 1000);
     const cached = this.cache.get(assetCode);
 
-    if (cached && now - cached.computedAt < this.ttlSeconds) {
-      return cached;
+    if (cached && this.isFresh(cached, now)) {
+      this.metrics.cacheHits += 1;
+      return this.withStaleFlag(cached, now);
     }
 
+    if (this.redis) {
+      try {
+        const raw = await this.redis.get(`price:${assetCode}`);
+        if (raw) {
+          const shared = JSON.parse(raw) as CachedPrice;
+          if (this.isFresh(shared, now)) {
+            this.cache.set(assetCode, shared);
+            this.metrics.cacheHits += 1;
+            return this.withStaleFlag(shared, now);
+          }
+        }
+      } catch {
+        // Fall through to the source when Redis is unavailable.
+      }
+    }
+
+    const pending = this.inflight.get(assetCode);
+    if (pending) return pending;
+
+    this.metrics.cacheMisses += 1;
+    const fetchPromise = this.fetchAndStore(assetCode, cached, now).finally(() => {
+      this.inflight.delete(assetCode);
+    });
+    this.inflight.set(assetCode, fetchPromise);
+    return fetchPromise;
+  }
+
+  private async fetchAndStore(
+    assetCode: string,
+    cached: CachedPrice | undefined,
+    now: number,
+  ): Promise<CachedPrice | null> {
+    this.metrics.sourceCalls[assetCode] = (this.metrics.sourceCalls[assetCode] ?? 0) + 1;
     try {
       const reading = await this.source.lastprice(assetCode);
       if (!reading) {
-        if (cached) {
-          return { ...cached, stale: now - cached.computedAt >= this.staleAfterSeconds };
-        }
+        if (cached) return this.withStaleFlag(cached, now);
         return null;
       }
 
       const divisor = 10 ** reading.decimals;
       const priceUsd = Number(reading.price) / divisor;
+      const fetchedAt = Math.floor(Date.now() / 1000);
       const entry: CachedPrice = {
         assetCode,
         priceUsd,
         decimals: reading.decimals,
         computedAt: reading.timestamp,
-        stale: now - reading.timestamp >= this.staleAfterSeconds,
+        fetchedAt,
+        oracleTimestamp: reading.timestamp,
+        stale: fetchedAt - reading.timestamp >= this.staleAfterSeconds,
       };
 
       this.cache.set(assetCode, entry);
+      if (this.redis) {
+        try {
+          await this.redis.set(`price:${assetCode}`, JSON.stringify(entry), this.jitteredTtl());
+        } catch {
+          // In-process cache still holds the reading.
+        }
+      }
       return entry;
     } catch {
       if (cached) {
@@ -113,5 +188,4 @@ export class PriceService {
     this.cache.clear();
   }
 }
-import { BoundedCache } from "../utils/boundedCache";
 

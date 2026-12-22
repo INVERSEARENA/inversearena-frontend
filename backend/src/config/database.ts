@@ -1,5 +1,6 @@
 import { logger } from "../utils/logger";
 import { z } from "zod";
+import { env } from "./env";
 
 /**
  * Database connection configuration with role-specific pool sizing
@@ -68,11 +69,11 @@ export interface DatabaseConfig {
 
 export function getDatabaseConfig(): DatabaseConfig {
   const parsed = EnvSchema.parse({
-    DATABASE_URL: process.env.DATABASE_URL,
-    PROCESS_ROLE: process.env.PROCESS_ROLE,
-    DB_POOL_SIZE: process.env.DB_POOL_SIZE,
-    DB_POOL_TIMEOUT: process.env.DB_POOL_TIMEOUT,
-    DB_CONNECTION_TIMEOUT: process.env.DB_CONNECTION_TIMEOUT,
+    DATABASE_URL: env.DATABASE_URL,
+    PROCESS_ROLE: env.PROCESS_ROLE,
+    DB_POOL_SIZE: env.DB_POOL_SIZE,
+    DB_POOL_TIMEOUT: env.DB_POOL_TIMEOUT,
+    DB_CONNECTION_TIMEOUT: env.DB_CONNECTION_TIMEOUT,
   });
 
   const role: ProcessRole = parsed.PROCESS_ROLE ?? "API";

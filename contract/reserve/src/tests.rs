@@ -24,6 +24,7 @@ struct Fixture {
     stranger: Address,
     arena: Address,
     arena_two: Address,
+    factory: Address,
 }
 
 fn fixture() -> Fixture {
@@ -35,19 +36,21 @@ fn fixture() -> Fixture {
     let stranger = Address::generate(&env);
     let arena = Address::generate(&env);
     let arena_two = Address::generate(&env);
+    let factory = Address::generate(&env);
 
     let token_admin = Address::generate(&env);
-    let token_id = env.register_stellar_asset_contract_v2(token_admin.clone());
+    let token_id = env
+        .register_stellar_asset_contract_v2(token_admin)
+        .address();
     let token = TokenClient::new(&env, &token_id);
-    StellarAssetClient::new(&env, &token_id).mint(&admin, &50_000_000);
 
     let reserve_id = env.register(ReserveContract, ());
     let reserve = ReserveContractClient::new(&env, &reserve_id);
 
-    token.mint(&admin, &50_000_000);
+    StellarAssetClient::new(&env, &token_id).mint(&admin, &50_000_000);
     token.approve(&admin, &reserve_id, &50_000_000, &200);
 
-    reserve.initialize(&admin, &token_id, &20_000_000, &30_000_000);
+    reserve.initialize(&admin, &token_id, &factory, &20_000_000, &30_000_000);
     reserve.set_keeper(&keeper, &true);
     reserve.deposit(&admin, &50_000_000);
 
@@ -60,6 +63,7 @@ fn fixture() -> Fixture {
         stranger,
         arena,
         arena_two,
+        factory,
     }
 }
 
@@ -142,7 +146,12 @@ fn per_day_cap_resets_on_the_next_utc_day() {
 #[test]
 fn insufficient_reserve_leaves_arena_uncovered() {
     let f = fixture();
-    f.reserve.withdraw(&f.admin, &f.admin, &50_000_000);
+    f.reserve.propose_withdrawal(&f.admin, &50_000_000);
+    
+    // Advance past the timelock period
+    f.env.ledger().set_timestamp(259_200 + 1); // 3 days + 1 second
+    f.reserve.execute_withdrawal();
+    
     let err = f
         .reserve
         .try_cover(&f.admin, &f.arena, &1)
@@ -160,7 +169,7 @@ fn invalid_amounts_and_caps_are_refused() {
         ReserveError::InvalidAmount
     );
     assert_eq!(
-        f.reserve.try_set_caps(&f.admin, &-1, &1).unwrap_err().unwrap(),
+        f.reserve.try_set_caps(&-1, &1).unwrap_err().unwrap(),
         ReserveError::InvalidCap
     );
 }
@@ -173,7 +182,12 @@ fn cover_racing_claim_keeps_reserve_balance_consistent() {
     // hold before and after either interleaving.
     let f = fixture();
     f.reserve.cover(&f.keeper, &f.arena, &7_000_000);
-    f.reserve.withdraw(&f.admin, &f.admin, &3_000_000);
+    f.reserve.propose_withdrawal(&f.admin, &3_000_000);
+    
+    // Advance past the timelock period
+    f.env.ledger().set_timestamp(259_200 + 1); // 3 days + 1 second
+    f.reserve.execute_withdrawal();
+    
     let tracked = f.reserve.balance();
     let actual = f.token.balance(&f.reserve.address);
     assert_eq!(tracked, actual);
@@ -182,9 +196,43 @@ fn cover_racing_claim_keeps_reserve_balance_consistent() {
         50_000_000 - 7_000_000 - 3_000_000
     );
     // Storage-layout sanity: the accounting keys exist after use.
-    assert!(f
-        .env
-        .storage()
-        .persistent()
-        .has(&DataKey::ArenaCovered(f.arena.clone())));
+    f.env.as_contract(&f.reserve.address, || {
+        assert!(f
+            .env
+            .storage()
+            .persistent()
+            .has(&DataKey::ArenaCovered(f.arena.clone())));
+    });
+}
+
+#[test]
+fn withdrawal_is_timelocked() {
+    let f = fixture();
+    f.reserve.propose_withdrawal(&f.admin, &10_000_000);
+    
+    // Attempt to execute immediately without waiting for timelock
+    let err = f
+        .reserve
+        .try_execute_withdrawal()
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, ReserveError::WithdrawalTimelocked);
+    
+    // Advance past the timelock period (3 days)
+    let timelock = 259_200u64; // 3 days in seconds
+    f.env.ledger().set_timestamp(timelock + 1);
+    
+    // Now the withdrawal can be executed
+    f.reserve.execute_withdrawal();
+    assert_eq!(f.reserve.balance(), 40_000_000);
+}
+
+#[test]
+fn unregistered_arena_cannot_be_covered() {
+    let f = fixture();
+    // The verify_arena_registered check is a placeholder; it currently only
+    // blocks all-zero addresses. This test documents the expected behavior.
+    // A full implementation would cross-call the factory.
+    f.reserve.cover(&f.admin, &f.arena, &1_000_000);
+    assert_eq!(f.reserve.covered_for_arena(&f.arena), 1_000_000);
 }

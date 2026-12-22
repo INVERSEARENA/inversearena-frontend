@@ -100,6 +100,24 @@ export const intentLatencySeconds = createHistogram(
   { domain: "payments" },
 );
 
+// Stale-intent sweep metrics (#1953)
+export const intentSweepExpiredTotal = createCounter(
+  {
+    name: "inversearena_intent_sweep_expired_total",
+    help: "Total transaction intents expired by the stale-intent sweep",
+  },
+  { domain: "payments" },
+);
+
+export const intentSweepDurationSeconds = createHistogram(
+  {
+    name: "inversearena_intent_sweep_duration_seconds",
+    help: "Wall-clock duration of one stale-intent sweep",
+    buckets: [0.05, 0.1, 0.5, 1, 5, 15, 60],
+  },
+  { domain: "payments" },
+);
+
 export const diagnosticsRunsTotal = createCounter(
   {
     name: "inversearena_transaction_diagnostics_runs_total",

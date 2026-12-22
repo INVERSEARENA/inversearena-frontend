@@ -65,6 +65,7 @@ export const ALLOWED_LABEL_NAMES = new Set([
   "field",
   "from_provider", // configured Soroban RPC endpoints (#1830)
   "from_state",
+  "function", // contract view functions, named in code (#1930)
   "job_type",
   "key",
   "kind",
@@ -82,6 +83,7 @@ export const ALLOWED_LABEL_NAMES = new Set([
   "queue",
   "reason",
   "result",
+  "retryable", // true | false (#1930)
   "route",
   "section",
   "slot",

@@ -34,6 +34,7 @@ model User {
   referralRewards        ReferralReward[]        @relation("ReferralRewardsReceived")
   playerLimits           PlayerLimits?
   playerSpendEntries     PlayerSpendEntry[]
+  playerSpendReservations PlayerSpendReservation[]
 
   @@map("users")
 }
@@ -66,6 +67,8 @@ model Arena {
 
   pools         Pool[]
   rounds        Round[]
+  roundChoices  RoundChoice[]
+  roundYieldPoints RoundYieldPoint[]
   stats         ArenaStats?
   rematchSource Arena?      @relation("ArenaRematch", fields: [rematchOf], references: [id])
   rematches     Arena[]     @relation("ArenaRematch")
@@ -86,6 +89,8 @@ model ArenaStats {
   rounds       Int      @default(0)
   eliminations Int      @default(0)
   yieldAccrued Float    @default(0) @map("yield_accrued")
+  // Current pot in integer base units (bigint), never a JS float (#1979).
+  currentPotAtomic BigInt @default(0) @map("current_pot_atomic")
   version      Int      @default(0)
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
@@ -127,12 +132,47 @@ model Round {
 
   arena           Arena            @relation(fields: [arenaId], references: [id])
   eliminationLogs EliminationLog[]
+  roundChoices    RoundChoice[]
 
   @@unique([network, arenaId, roundNumber]) // Each round is unique per arena/network
   @@index([network, arenaId])
   @@index([network, arenaId, roundNumber(sort: Asc), id(sort: Asc)]) // Keyset pagination index (#1520)
   @@index([network, state])
   @@map("rounds")
+}
+
+// Typed per-player round choice and stake, written when a round resolves (#1979).
+// Stats sums run over `stake_atomic` (BIGINT base units), never JSON metadata.
+model RoundChoice {
+  id          String   @id @default(uuid())
+  roundId     String   @map("round_id")
+  arenaId     String   @map("arena_id")
+  userId      String   @map("user_id")
+  choice      String?
+  stakeAtomic BigInt   @default(0) @map("stake_atomic")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  round Round @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  arena Arena @relation(fields: [arenaId], references: [id], onDelete: Cascade)
+
+  @@unique([roundId, userId])
+  @@index([arenaId, roundId])
+  @@map("round_choices")
+}
+
+// Materialized per-round yield, written when a round resolves (#1978).
+model RoundYieldPoint {
+  arenaId          String   @map("arena_id")
+  roundNumber      Int      @map("round_number")
+  rateBps          String?  @map("rate_bps")
+  accruedAtomic    Decimal  @map("accrued_atomic") @db.Decimal(78, 0)
+  cumulativeAtomic Decimal  @map("cumulative_atomic") @db.Decimal(78, 0)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
+
+  arena Arena @relation(fields: [arenaId], references: [id], onDelete: Cascade)
+
+  @@id([arenaId, roundNumber])
+  @@map("round_yield_points")
 }
 
 // High-volume append-heavy ledger of Postgres-side transaction records,
@@ -238,7 +278,7 @@ model NotificationDelivery {
   userId    String    @map("user_id")
   type      String // "round" | "payout" | "elimination" | "rematch" | "digest"
   channel   String // "email" | "push" | "in_app"
-  status    String // "pending" | "sent" | "delivered" | "failed"
+  status    NotificationDeliveryStatus
   dedupeKey String    @map("dedupe_key")
   sentAt    DateTime? @map("sent_at")
   error     String?
@@ -274,7 +314,7 @@ model HostWhitelistApplication {
   wallet      String
   contact     String
   intent      String
-  status      String    @default("PENDING") // PENDING | APPROVED | REJECTED | CONFIRMED
+  status      HostWhitelistApplicationStatus @default(PENDING)
   reviewer    String?
   reviewNote  String?   @map("review_note")
   unsignedXdr String?   @map("unsigned_xdr")
@@ -305,7 +345,7 @@ model ArenaProjectionCheckpoint {
   // JSON so the replay engine can resume without re-deriving state from
   // genesis. This is the "projection snapshot" referenced in the design note.
   projectionState    Json      @map("projection_state")
-  status             String    @default("idle") // idle | replaying | caught_up | failed
+  status             ArenaProjectionCheckpointStatus @default(idle)
   lastError          String?   @map("last_error")
   // Advisory lease to guard against two replay processes running
   // concurrently for the same (arenaId, network) after an ungraceful
@@ -414,7 +454,7 @@ model IdempotentCommand {
   idempotencyKey String   @unique @map("idempotency_key")
   action         String // "resolve_round" | "close_round"
   roundId        String   @map("round_id")
-  status         String // "in_progress" | "completed" | "failed"
+  status         IdempotentCommandStatus
   result         Json? // The durable response body to replay on retry, once completed
   errorMessage   String?  @map("error_message")
   createdAt      DateTime @default(now()) @map("created_at")
@@ -477,8 +517,8 @@ model CreatorTemplate {
 // of incidents per month) means a simple createdAt index suffices.
 model StatusIncident {
   id         String    @id @default(uuid())
-  component  String // "api" | "stream" | "keeper" | "rpc" | "oracle" | "database" | "redis"
-  status     String // "degraded" | "partial_outage" | "major_outage" | "maintenance"
+  component  StatusIncidentComponent
+  status     StatusIncidentStatus
   message    String
   startedAt  DateTime  @default(now()) @map("started_at")
   resolvedAt DateTime? @map("resolved_at")
@@ -521,7 +561,7 @@ model JackpotAward {
   amountAtomic BigInt   @map("amount_atomic")
   awardReason  String   @map("award_reason") // Reason award was triggered
   txHash       String?  @map("tx_hash") // On-chain tx hash if paid out
-  status       String   @default("pending") // pending | processing | paid | failed
+  status       JackpotAwardStatus @default(pending)
   // #1903: payout idempotency, destination and operator-visible reasons
   idempotencyKey    String?  @unique @map("idempotency_key")
   destinationAccount String? @map("destination_account")
@@ -549,9 +589,9 @@ model ArenaMessage {
   id          String   @id @default(uuid())
   arenaId     String   @map("arena_id")
   userId      String   @map("user_id")
-  messageType String   @default("chat") // chat | reaction
+  messageType ArenaMessageType @default(chat) @map("message_type")
   content     String // Chat text or emoji
-  status      String   @default("active") // active | muted | deleted
+  status      ArenaMessageStatus @default(active)
   reportCount Int      @default(0) @map("report_count")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
@@ -609,7 +649,7 @@ model Clan {
   totalWins    Int      @default(0) @map("total_wins")
   totalStaked  Float    @default(0) @map("total_staked")
   avgWinRate   Float    @default(0) @map("avg_win_rate")
-  joinPolicy   String   @default("open") // open | invite_only
+  joinPolicy   String   @default("open") @map("join_policy") // open | invite_only
   description  String?
   imageUrl     String?  @map("image_url")
   createdAt    DateTime @default(now()) @map("created_at")
@@ -858,6 +898,26 @@ model PlayerSpendEntry {
   @@map("player_spend_entries")
 }
 
+// Atomic reservations for pending join intents. Tracks reserved stake against
+// user's budget to prevent concurrent intents from exceeding limits. Reservations
+// are released on intent expiry/failure, or converted to PlayerSpendEntry on
+// confirmation. (#1902)
+model PlayerSpendReservation {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  intentId     String   @unique @map("intent_id")
+  arenaId      String   @map("arena_id")
+  asset        String
+  amountAtomic BigInt   @map("amount_atomic")
+  createdAt    DateTime @default(now()) @map("created_at")
+  expiresAt    DateTime @map("expires_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, asset, expiresAt])
+  @@map("player_spend_reservations")
+}
+
 // Fee-sponsorship audit trail (#1883). Redis holds the live tokens; this row is
 // the durable record, and rejects a repeated consume after a Redis failover.
 model FeeSponsorshipAudit {
@@ -872,4 +932,12 @@ model FeeSponsorshipAudit {
 
   @@index([winnerId, transactionType, transactionId])
   @@map("fee_sponsorship_audit")
+}
+
+model WeeklyDigestCheckpoint {
+  weekStart  String   @id @map("week_start")
+  lastUserId String?  @map("last_user_id")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@map("weekly_digest_checkpoints")
 }

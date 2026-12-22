@@ -25,7 +25,7 @@
  * cache-friendly. It is additive — no existing endpoint's shape changes.
  */
 
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient, StatusIncident as StatusIncidentRow } from "@prisma/client";
 import type { MaintenanceService } from "./maintenanceService";
 import type { ArenaHealthService } from "./arenaHealthService";
 import { classifyFreshness, type OracleReading } from "./oracleFreshnessService";
@@ -383,12 +383,12 @@ export class StatusAggregatorService {
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     let historicalIncidents: StatusIncident[] = [];
     try {
-      const rows = await (this.deps.prisma as any).statusIncident?.findMany({
+      const rows: StatusIncidentRow[] = await (this.deps.prisma as any).statusIncident?.findMany({
         where: { startedAt: { gte: thirtyDaysAgo } },
         orderBy: { startedAt: "desc" },
         take: 100,
       }) ?? [];
-      historicalIncidents = rows.map((r: any) => ({
+      historicalIncidents = rows.map((r) => ({
         id: String(r.id),
         component: r.component,
         status: r.status,

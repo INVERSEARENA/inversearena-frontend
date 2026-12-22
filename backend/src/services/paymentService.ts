@@ -1,13 +1,16 @@
 import { logger } from "../utils/logger";
 import { Address, TransactionBuilder, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { uuidv7 } from "../utils/id";
 import type { Transaction } from "@stellar/stellar-sdk";
 const { Api, Server } = rpc;
 import { z } from "zod";
 
-import { readOnChainGameState } from "./onChainReader";
+import { getChainReaders } from "./chain";
+import type { ArenaReader } from "./chain/arenaReader";
 import { requireReadValue } from "../types/onChainRead";
 import { getPaymentConfig, type PaymentConfig } from "../config/paymentConfig";
 import type { TransactionRepository } from "../repositories/transactionRepository";
+import { TransactionStateMachine } from "./transactionStateMachine";
 import { payoutsSuccessTotal, txConfirmEnqueuedTotal, txConfirmWaitHistogram } from "../utils/metrics";
 import { CircuitOpenError, getSorobanBreaker, resetSorobanBreakerForTest, type CircuitBreaker } from "../utils/circuitBreaker";
 import type { Queue } from "bullmq";
@@ -100,13 +103,6 @@ const CreatePayoutRequestSchema = z.object({
   return { ...request, arenaId };
 });
 
-function generateRecordId(): string {
-  if (globalThis.crypto?.randomUUID) {
-    return globalThis.crypto.randomUUID();
-  }
-  return `tx_${Date.now()}_${Math.random().toString(16).slice(2, 10)}`;
-}
-
 function deriveResponseMode(status: TransactionRecord["status"]): BuildPayoutResult["mode"] {
   return status === "queued" ? "queued" : "build_only";
 }
@@ -124,6 +120,7 @@ export interface PaymentServiceOptions {
   signer?: Signer;
   payoutBuilder?: PayoutBuilder;
   submitter?: Submitter;
+  arenaReader?: Pick<ArenaReader, "readGameState">;
 }
 
 /**
@@ -154,11 +151,15 @@ export class PayoutOrchestrator {
   private readonly signer: Signer;
   private readonly payoutBuilder: PayoutBuilder;
   private readonly submitter: Submitter;
+  private readonly arenaReader: Pick<ArenaReader, "readGameState">;
+
+  private readonly machine: TransactionStateMachine;
 
   constructor(
     private readonly transactions: TransactionRepository,
     options: PaymentServiceOptions = {}
   ) {
+    this.machine = new TransactionStateMachine(transactions);
     this.config = options.config ?? getPaymentConfig();
     this.rpcServer = options.rpcServer ?? new Server(this.config.sorobanRpcUrl);
     this.breaker = options.circuitBreaker ?? getSorobanBreaker();
@@ -166,13 +167,14 @@ export class PayoutOrchestrator {
     this.signer = options.signer ?? createConfiguredSigner(this.config);
     this.payoutBuilder = options.payoutBuilder ?? new StellarPayoutBuilder(this.config, this.rpcServer, this.breaker);
     this.submitter = options.submitter ?? new SorobanSubmitter(this.rpcServer, this.breaker);
+    this.arenaReader = options.arenaReader ?? getChainReaders().arena;
   }
 
   async getClaimReadiness(arenaId: string): Promise<{ version: 1; arenaId: string; ready: boolean; chainState: string; payoutStatus: string | null; reason: string }> {
     const startedAt = Date.now();
     if (!/^C[A-Z2-7]{55}$/ .test(arenaId)) throw new Error("Invalid arena contract id");
     try {
-      const [chainStateResult, records] = await Promise.all([readOnChainGameState(arenaId), this.transactions.listByStatus(["built", "queued", "awaiting_signature", "submitted", "confirmed", "failed", "dead"], 1000)]);
+      const [chainStateResult, records] = await Promise.all([this.arenaReader.readGameState(arenaId), this.transactions.listByStatus(["built", "queued", "awaiting_signature", "submitted", "confirmed", "failed", "dead"], 1000)]);
       // #1519: an unavailable read must not be reported as "not finished" and
       // thereby tell the caller the claim is simply not ready yet. Throwing
       // lets the catch below log it as a failure so the caller retries.
@@ -235,7 +237,7 @@ export class PayoutOrchestrator {
     }
 
     const transaction: TransactionRecord = {
-      id: generateRecordId(),
+      id: uuidv7(),
       payoutId: request.payoutId,
       arenaId: request.arenaId ?? null,
       idempotencyKey: request.idempotencyKey,
@@ -280,7 +282,7 @@ export class PayoutOrchestrator {
     // could return a validly-signed transaction that redirects the payout.
     this.assertSignedTransactionMatches(signedXdr, transaction);
 
-    return this.transactions.update(transactionId, {
+    return this.machine.transition(transactionId, {
       signedXdr,
       status: "queued",
       errorMessage: null,
@@ -300,7 +302,7 @@ export class PayoutOrchestrator {
     }
 
     if (!transaction.signedXdr) {
-      const failed = await this.transactions.update(transaction.id, {
+      const failed = await this.machine.transition(transaction.id, {
         status: "failed",
         errorMessage: "Missing signed XDR for queued transaction",
         updatedAt: new Date(),
@@ -309,7 +311,7 @@ export class PayoutOrchestrator {
     }
 
     if (transaction.attempts >= this.config.maxAttempts) {
-      const failed = await this.transactions.update(transaction.id, {
+      const failed = await this.machine.transition(transaction.id, {
         status: "failed",
         errorMessage: `Max submit attempts reached (${this.config.maxAttempts})`,
         updatedAt: new Date(),
@@ -345,7 +347,7 @@ export class PayoutOrchestrator {
       }
 
       if (sendResult.status === "ERROR") {
-        const failed = await this.transactions.update(transaction.id, {
+        const failed = await this.machine.transition(transaction.id, {
           attempts,
           status: "failed",
           txHash: sendResult.hash,
@@ -356,7 +358,7 @@ export class PayoutOrchestrator {
       }
 
       if (sendResult.status === "TRY_AGAIN_LATER") {
-        const queued = await this.transactions.update(transaction.id, {
+        const queued = await this.machine.transition(transaction.id, {
           attempts,
           errorMessage: "Soroban requested retry later",
           updatedAt: new Date(),
@@ -364,7 +366,7 @@ export class PayoutOrchestrator {
         return { transaction: queued, submitted: false };
       }
 
-      const submitted = await this.transactions.update(transaction.id, {
+      const submitted = await this.machine.transition(transaction.id, {
         attempts,
         status: "submitted",
         txHash: sendResult.hash,
@@ -395,7 +397,7 @@ export class PayoutOrchestrator {
       return { transaction: submitted, submitted: true };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown submission failure";
-      const failed = await this.transactions.update(transaction.id, {
+      const failed = await this.machine.transition(transaction.id, {
         attempts,
         status: "failed",
         errorMessage: message,
@@ -435,7 +437,7 @@ export class PayoutOrchestrator {
 
     if (onChain.status === Api.GetTransactionStatus.SUCCESS) {
       payoutsSuccessTotal.inc({ asset: transaction.asset });
-      return this.transactions.update(transaction.id, {
+      return this.machine.transition(transaction.id, {
         status: "confirmed",
         confirmedAt: new Date(),
         updatedAt: new Date(),
@@ -444,7 +446,7 @@ export class PayoutOrchestrator {
     }
 
     if (onChain.status === Api.GetTransactionStatus.FAILED) {
-      return this.transactions.update(transaction.id, {
+      return this.machine.transition(transaction.id, {
         status: "failed",
         errorMessage: "Transaction failed on-chain",
         updatedAt: new Date(),

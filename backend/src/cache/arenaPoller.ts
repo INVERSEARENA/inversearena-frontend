@@ -212,7 +212,10 @@ export class ArenaPollConcurrencyLimiter {
   }
 
   private processNext(): void {
-    if (this.queue.length === 0 || this.activePolls >= this.config.maxConcurrency) {
+    if (
+      this.queue.length === 0 ||
+      this.activePolls >= this.config.maxConcurrency
+    ) {
       return;
     }
 
@@ -285,6 +288,7 @@ interface ArenaPollerState {
   lastStatus: string | null;
   lastSurvivorCount: number | null;
   seenEliminations: Set<string>;
+  dedupeCache: Set<string>; // For chat and other deduplicated events
   sequence: number;
   history: Array<{ event: string; payload: unknown; sequence: number }>;
   lastSnapshot: { payload: unknown; sequence: number } | null;
@@ -310,16 +314,21 @@ const HISTORY_LIMIT = 512;
 
 export function computePollDelay(
   consecutiveFailures: number,
-  state?: {
-    roundState?: string | null | undefined;
-    subscribersCount?: number | undefined;
-    commitDeadline?: number | undefined;
-    revealDeadline?: number | undefined;
-  } | undefined,
+  state?:
+    | {
+        roundState?: string | null | undefined;
+        subscribersCount?: number | undefined;
+        commitDeadline?: number | undefined;
+        revealDeadline?: number | undefined;
+      }
+    | undefined,
   now = Date.now(),
 ): number {
   if (consecutiveFailures > 0) {
-    const base = Math.min(POLL_RETRY_MAX_MS, POLL_INTERVAL_MS * 2 ** (consecutiveFailures - 1));
+    const base = Math.min(
+      POLL_RETRY_MAX_MS,
+      POLL_INTERVAL_MS * 2 ** (consecutiveFailures - 1),
+    );
     const jitter = Math.floor(Math.random() * (base * 0.15));
     return Math.min(POLL_RETRY_MAX_MS, base + jitter);
   }
@@ -332,7 +341,11 @@ export function computePollDelay(
       return subscribers > 0 ? 10_000 : 30_000;
     }
 
-    if (roundState === "ACTIVE_COMMIT" || roundState === "ACTIVE_REVEAL" || roundState === "OPEN") {
+    if (
+      roundState === "ACTIVE_COMMIT" ||
+      roundState === "ACTIVE_REVEAL" ||
+      roundState === "OPEN"
+    ) {
       const deadline = state.commitDeadline ?? state.revealDeadline;
       if (deadline && deadline > now) {
         const remaining = deadline - now;
@@ -363,10 +376,12 @@ export function wakePoller(
   return false;
 }
 
-export function wakeArena(arenaId: string, reason: WakeReason = "manual"): boolean {
+export function wakeArena(
+  arenaId: string,
+  reason: WakeReason = "manual",
+): boolean {
   return wakePoller(arenaId, reason);
 }
-
 
 /**
  * Reconnect plan for a client resuming with `afterSequence` (#1500).
@@ -382,15 +397,29 @@ export function planReplay(
   history: Array<{ event: string; payload: unknown; sequence: number }>,
   currentSequence: number,
   afterSequence: number | undefined,
-): { kind: "snapshot"; payload: unknown; sequence: number } | { kind: "replay"; items: Array<{ event: string; payload: unknown; sequence: number }> } | { kind: "none" } {
+):
+  | { kind: "snapshot"; payload: unknown; sequence: number }
+  | {
+      kind: "replay";
+      items: Array<{ event: string; payload: unknown; sequence: number }>;
+    }
+  | { kind: "none" } {
   if (!lastSnapshot) return { kind: "none" };
   if (afterSequence === undefined) {
-    return { kind: "snapshot", payload: lastSnapshot.payload, sequence: lastSnapshot.sequence };
+    return {
+      kind: "snapshot",
+      payload: lastSnapshot.payload,
+      sequence: lastSnapshot.sequence,
+    };
   }
   const items = history.filter((item) => item.sequence > afterSequence);
   if (items.length > 0) return { kind: "replay", items };
   if (afterSequence !== currentSequence) {
-    return { kind: "snapshot", payload: lastSnapshot.payload, sequence: lastSnapshot.sequence };
+    return {
+      kind: "snapshot",
+      payload: lastSnapshot.payload,
+      sequence: lastSnapshot.sequence,
+    };
   }
   return { kind: "none" };
 }
@@ -416,6 +445,7 @@ export function subscribeArena(
       lastStatus: null,
       lastSurvivorCount: null,
       seenEliminations: new Set(),
+      dedupeCache: new Set(),
       sequence: 0,
       history: [],
       lastSnapshot: null,
@@ -429,7 +459,12 @@ export function subscribeArena(
 
   state.subscribers.add(subscriber);
 
-  const plan = planReplay(state.lastSnapshot, state.history, state.sequence, afterSequence);
+  const plan = planReplay(
+    state.lastSnapshot,
+    state.history,
+    state.sequence,
+    afterSequence,
+  );
   if (plan.kind === "replay") {
     plan.items.forEach((item) => subscriber.sendEvent(item.event, item.payload, item.sequence));
     logger.info(JSON.stringify({ event: "arena_stream_replay_success", arenaId, afterSequence, replayed: plan.items.length }));
@@ -464,8 +499,17 @@ export interface ArenaProjectionStreamUpdate {
   status: string;
 }
 
+export interface ArenaChatStreamEvent {
+  id?: string;
+  arenaId: string;
+  type: "chat.message" | "chat.removed" | "chat.settings";
+  payload: unknown;
+}
+
 /** Fan a durable projection notification into this process's active SSE subscribers. */
-export function publishArenaProjectionUpdate(update: ArenaProjectionStreamUpdate): void {
+export function publishArenaProjectionUpdate(
+  update: ArenaProjectionStreamUpdate,
+): void {
   const state = pollers.get(update.arenaId);
   if (!state) return;
 
@@ -478,7 +522,11 @@ export function publishArenaProjectionUpdate(update: ArenaProjectionStreamUpdate
     createdAt: new Date().toISOString(),
     instanceId: state.instanceId,
   };
-  state.history.push({ event: "projection_updated", payload: envelope, sequence });
+  state.history.push({
+    event: "projection_updated",
+    payload: envelope,
+    sequence,
+  });
   if (state.history.length > HISTORY_LIMIT) {
     state.history.splice(0, state.history.length - HISTORY_LIMIT);
   }
@@ -487,6 +535,37 @@ export function publishArenaProjectionUpdate(update: ArenaProjectionStreamUpdate
       subscriber.sendEvent("projection_updated", envelope, sequence);
     } catch {
       // Client disconnection is handled by the stream cleanup path.
+    }
+  }
+}
+
+/** Publish a chat event to the arena stream, deduplicated by message id. */
+export function publishArenaChatEvent(event: ArenaChatStreamEvent): void {
+  const state = pollers.get(event.arenaId);
+  if (!state) return;
+
+  const dedupeKey = `${event.type}:${event.id}`;
+  if (state.dedupeCache.has(dedupeKey)) return; // Already seen
+  state.dedupeCache.add(dedupeKey);
+
+  const sequence = ++state.sequence;
+  const envelope = {
+    type: event.type,
+    sequence,
+    arenaId: event.arenaId,
+    payload: event.payload,
+    createdAt: new Date().toISOString(),
+    instanceId: state.instanceId,
+  };
+  state.history.push({ event: event.type, payload: envelope, sequence });
+  if (state.history.length > HISTORY_LIMIT) {
+    state.history.splice(0, state.history.length - HISTORY_LIMIT);
+  }
+  for (const subscriber of state.subscribers) {
+    try {
+      subscriber.sendEvent(event.type, envelope, sequence);
+    } catch {
+      // Client disconnected
     }
   }
 }
@@ -509,15 +588,25 @@ function startPollLoop(
   state.heartbeatTimer = setInterval(() => {
     for (const sub of state.subscribers) {
       try {
-        sub.sendEvent("__heartbeat", { ts: Date.now(), instanceId: state.instanceId });
+        sub.sendEvent("__heartbeat", {
+          ts: Date.now(),
+          instanceId: state.instanceId,
+        });
       } catch {
         // Client may have disconnected — cleanup will remove it
       }
     }
   }, HEARTBEAT_INTERVAL_MS);
 
-  const fanoutEvent = (event: string, envelope: Record<string, unknown>): void => {
-    state.history.push({ event, payload: envelope, sequence: envelope.sequence as number });
+  const fanoutEvent = (
+    event: string,
+    envelope: Record<string, unknown>,
+  ): void => {
+    state.history.push({
+      event,
+      payload: envelope,
+      sequence: envelope.sequence as number,
+    });
     if (state.history.length > HISTORY_LIMIT) {
       state.history.splice(0, state.history.length - HISTORY_LIMIT);
     }
@@ -535,7 +624,10 @@ function startPollLoop(
    * changed: emits any delta events first (they are superseded by the
    * authoritative full snapshot that follows), then the versioned snapshot.
    */
-  const publishSnapshot = async (snapshot: ArenaSnapshot, meta: ArenaSnapshotMeta): Promise<void> => {
+  const publishSnapshot = async (
+    snapshot: ArenaSnapshot,
+    meta: ArenaSnapshotMeta,
+  ): Promise<void> => {
     const isFirstPublish = meta.previousVersion === null;
 
     if (!isFirstPublish) {
@@ -556,13 +648,30 @@ function startPollLoop(
           enqueue("player_eliminated", elimination);
         }
       }
-      if (snapshot.lastRoundState === "RESOLVED" && state.lastRoundState !== "RESOLVED") {
-        enqueue("round_resolved", { arenaId: snapshot.arenaId, roundNumber: snapshot.currentRound, playerCount: snapshot.playerCount, survivorCount: snapshot.survivorCount, status: snapshot.status });
+      if (
+        snapshot.lastRoundState === "RESOLVED" &&
+        state.lastRoundState !== "RESOLVED"
+      ) {
+        enqueue("round_resolved", {
+          arenaId: snapshot.arenaId,
+          roundNumber: snapshot.currentRound,
+          playerCount: snapshot.playerCount,
+          survivorCount: snapshot.survivorCount,
+          status: snapshot.status,
+        });
       }
-      const isTerminal = snapshot.status === "settled" || snapshot.survivorCount <= 1;
-      const wasTerminal = state.lastStatus === "settled" || (state.lastSurvivorCount !== null && state.lastSurvivorCount <= 1);
+      const isTerminal =
+        snapshot.status === "settled" || snapshot.survivorCount <= 1;
+      const wasTerminal =
+        state.lastStatus === "settled" ||
+        (state.lastSurvivorCount !== null && state.lastSurvivorCount <= 1);
       if (isTerminal && !wasTerminal) {
-        enqueue("game_finished", { arenaId: snapshot.arenaId, roundNumber: snapshot.currentRound, survivorCount: snapshot.survivorCount, status: snapshot.status });
+        enqueue("game_finished", {
+          arenaId: snapshot.arenaId,
+          roundNumber: snapshot.currentRound,
+          survivorCount: snapshot.survivorCount,
+          status: snapshot.status,
+        });
       }
     }
 
@@ -580,7 +689,10 @@ function startPollLoop(
     };
     const previous = state.publishedSnapshot ?? null;
     const delta = previous
-      ? buildFieldDelta(previous as unknown as Record<string, unknown>, snapshot as unknown as Record<string, unknown>)
+      ? buildFieldDelta(
+          previous as unknown as Record<string, unknown>,
+          snapshot as unknown as Record<string, unknown>,
+        )
       : null;
     const updatesSinceFull = state.updatesSinceFull ?? 0;
     const sendFull =
@@ -602,7 +714,10 @@ function startPollLoop(
           instanceId: state.instanceId,
         };
     const eventName = sendFull ? "snapshot" : "delta";
-    arenaStreamUpdateBytesTotal.inc({ kind: eventName }, Buffer.byteLength(JSON.stringify(wireEnvelope)));
+    arenaStreamUpdateBytesTotal.inc(
+      { kind: eventName },
+      Buffer.byteLength(JSON.stringify(wireEnvelope)),
+    );
     state.lastSnapshot = { payload: fullEnvelope, sequence };
     state.publishedSnapshot = snapshot;
     state.updatesSinceFull = sendFull ? 0 : updatesSinceFull + 1;
@@ -622,7 +737,9 @@ function startPollLoop(
     state.lastRoundState = snapshot.lastRoundState;
     state.lastStatus = snapshot.status;
     state.lastSurvivorCount = snapshot.survivorCount;
-    snapshot.recentEliminations.forEach((entry) => state.seenEliminations.add(entry.id));
+    snapshot.recentEliminations.forEach((entry) =>
+      state.seenEliminations.add(entry.id),
+    );
   };
 
   const stages = createArenaPollStages(arenaId, arenaService, publishSnapshot);
@@ -710,14 +827,17 @@ function startPollLoop(
       await pollerConcurrencyLimiter.executeBounded(arenaId, runPollTask);
     } finally {
       if (state.subscribers.size > 0) {
-        state.pollTimer = setTimeout(() => {
-          void poll();
-        }, computePollDelay(state.consecutiveFailures, {
-          roundState: state.lastRoundState,
-          subscribersCount: state.subscribers.size,
-          commitDeadline: state.commitDeadline,
-          revealDeadline: state.revealDeadline,
-        }));
+        state.pollTimer = setTimeout(
+          () => {
+            void poll();
+          },
+          computePollDelay(state.consecutiveFailures, {
+            roundState: state.lastRoundState,
+            subscribersCount: state.subscribers.size,
+            commitDeadline: state.commitDeadline,
+            revealDeadline: state.revealDeadline,
+          }),
+        );
       }
     }
   };
@@ -739,4 +859,3 @@ function stopPollLoop(state: ArenaPollerState): void {
     state.heartbeatTimer = null;
   }
 }
-

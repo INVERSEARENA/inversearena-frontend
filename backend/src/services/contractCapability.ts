@@ -36,6 +36,7 @@ import {
   capabilityNegotiationDuration,
   capabilityCacheHitsTotal,
 } from "../utils/metrics";
+import { getChainReaders } from "./chain";
 import { contractMetadataCache, type InvalidationReason } from "./contractMetadataCache";
 import { BoundedCache } from "../utils/boundedCache";
 
@@ -158,10 +159,22 @@ export function invalidateContractCapability(
   contractId: string,
   reason: InvalidationReason = "upgrade_detected",
 ): void {
-  for (const kind of ["arena", "factory", "payout", "staking"] as const) {
-    cache.delete(cacheKey(kind, contractId));
+  invalidateContractCapabilities([contractId], reason);
+}
+
+/** Batch form of {@link invalidateContractCapability}; returns the ids processed once each. */
+export function invalidateContractCapabilities(
+  contractIds: readonly string[],
+  reason: InvalidationReason = "upgrade_detected",
+): string[] {
+  const unique = [...new Set(contractIds)];
+  for (const contractId of unique) {
+    for (const kind of ["arena", "factory", "payout", "staking"] as const) {
+      cache.delete(cacheKey(kind, contractId));
+    }
   }
-  contractMetadataCache.invalidateContract(contractId, reason);
+  contractMetadataCache.invalidateContracts(unique, reason);
+  return unique;
 }
 
 function cacheKey(kind: ContractKind, contractId: string): string {
@@ -173,19 +186,12 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Lazily imports getOnChainContractVersion only when actually needed. A
- * static top-level import would drag in onChainReader.ts's transitive
- * dependency on the frontend package's `@/` path-aliased imports, which
- * the backend's module resolution does not support (a pre-existing,
- * repo-wide gap, not something #1409 introduces or should silently patch).
- * Deferring the import means production code (which does need the real
- * reader) still works via the backend's own runtime module resolution,
- * while tests - which always inject a reader via setVersionReaderForTest -
- * never trigger this import at all.
+ * Reads the version through the shared chain client, which opens its RPC
+ * gateway on first use, so tests that inject a reader via
+ * setVersionReaderForTest never load it.
  */
-async function defaultVersionReader(contractId: string): Promise<number> {
-  const { getOnChainContractVersion } = await import("./onChainReader");
-  return getOnChainContractVersion(contractId);
+function defaultVersionReader(contractId: string): Promise<number> {
+  return getChainReaders().client.getContractVersion(contractId);
 }
 
 async function readVersionWithRetry(

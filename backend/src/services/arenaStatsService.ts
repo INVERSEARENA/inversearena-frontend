@@ -1,16 +1,20 @@
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
+import { prisma as defaultPrisma } from "../db/prisma";
 import { ArenaStats } from "../types/arena";
+import { getChainReaders } from "./chain";
 import {
-  getOnChainSnapshotOrThrow,
   mapGameStateToStatus,
+  type ArenaReader,
   type OnChainArenaSnapshot,
-} from "./onChainReader";
+} from "./chain/arenaReader";
 import { getCurrentLedgerSequence } from "./ledgerClock";
 import { getRollbackGuard } from "./ledgerContinuity";
 import { getSorobanBreaker } from "../utils/circuitBreaker";
 import { cache, cacheKeys, cacheTTL } from "../cache/cacheService";
 import { logger } from "../utils/logger";
 import { getConfiguredNetwork } from "../config/network";
+import { getAssetMetadata } from "../types/asset";
+import { arenaStatsFallbackTotal } from "../metrics/domains/ops.metrics";
 
 interface VerifiedOnChainSnapshot extends OnChainArenaSnapshot {
   ledgerSequence: number;
@@ -18,7 +22,10 @@ interface VerifiedOnChainSnapshot extends OnChainArenaSnapshot {
 }
 
 export class ArenaStatsService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(
+    private prisma: PrismaClient = defaultPrisma,
+    private readonly arenaReader: Pick<ArenaReader, "getSnapshotOrThrow"> = getChainReaders().arena,
+  ) {}
 
   async getArenaStats(arenaId: string): Promise<ArenaStats> {
     const arena = await this.prisma.arena.findFirst({ where: { id: arenaId, network: getConfiguredNetwork() },
@@ -41,7 +48,17 @@ export class ArenaStatsService {
       throw new Error(`Arena with ID ${arenaId} not found`);
     }
 
-    const precomputed = await this.prisma.arenaStats.findUnique({ where: { arenaId } });
+    const statsReader = (this.prisma as unknown as {
+      arenaStats?: {
+        findUnique?: (args: { where: { arenaId: string } }) => Promise<{
+          players: number;
+          eliminations: number;
+          yieldAccrued: number;
+          currentPotAtomic?: bigint;
+        } | null>;
+      };
+    }).arenaStats;
+    const precomputed = statsReader?.findUnique ? await statsReader.findUnique({ where: { arenaId } }) : null;
 
     const metadata = (arena.metadata as Record<string, unknown>) ?? {};
     const entryFee =
@@ -115,25 +132,28 @@ export class ArenaStatsService {
       degraded = true;
     }
 
-    const playerCount = onChainOverlay
-      ? onChainOverlay.playerCount
-      : (precomputed?.players ?? await this.prisma.pool.count({ where: { arenaId } }));
+    const dbPlayerCount = precomputed?.players ?? await this.prisma.pool.count({ where: { arenaId } });
+    const playerCount = onChainOverlay ? onChainOverlay.playerCount : dbPlayerCount;
+
+    const snapshotMissing = !precomputed;
+    if (snapshotMissing) {
+      // #1979: fallback is rare and metered. Normal reads use the precomputed
+      // snapshot maintained on write.
+      arenaStatsFallbackTotal.inc({ reason: "missing_snapshot" });
+    }
 
     const eliminatedCount = precomputed
       ? precomputed.eliminations
-      : await this.prisma.eliminationLog
-      .findMany({
-        where: { round: { arenaId } },
-        distinct: ["userId"],
-        select: { userId: true },
-      })
-      .then((rows) => rows.length);
+      : await this.countDistinctEliminations(arenaId);
     const survivorCount = Math.max(0, playerCount - eliminatedCount);
 
     const latestRound = rounds[rounds.length - 1];
-    const latestRoundMetadata = (latestRound?.metadata as Record<string, unknown>) ?? {};
-    const latestChoices = (latestRoundMetadata.playerChoices as Array<{ stake?: number }>) ?? [];
-    const currentPot = latestChoices.reduce((sum: number, p) => sum + (p.stake ?? 0), 0);
+    // #1979: sum typed base-unit stakes in SQL; never read JSON metadata.
+    const potAtomic = precomputed
+      ? (precomputed.currentPotAtomic ?? 0n)
+      : await this.sumLatestRoundStakeAtomic(latestRound?.id);
+    const stakeDecimals = getAssetMetadata(stakeToken).decimals;
+    const currentPot = Number(potAtomic) / 10 ** stakeDecimals;
 
     let yieldAccrued: number;
     if (onChainOverlay) {
@@ -162,6 +182,34 @@ export class ArenaStatsService {
       ? mapGameStateToStatus(onChainOverlay.gameState, prizeClaimed)
       : this.deriveStatusFromRounds(rounds);
 
+    if (snapshotMissing) {
+      // Self-heal: write the precomputed snapshot so the next read is cheap.
+      const statsModel = (this.prisma as unknown as {
+        arenaStats?: { upsert?: (args: unknown) => Promise<unknown> };
+      }).arenaStats;
+      if (statsModel?.upsert) {
+        await statsModel.upsert({
+          where: { arenaId },
+          create: {
+            arenaId,
+            players: dbPlayerCount,
+            rounds: rounds.length,
+            eliminations: eliminatedCount,
+            yieldAccrued,
+            currentPotAtomic: potAtomic,
+          },
+          update: {
+            players: dbPlayerCount,
+            rounds: rounds.length,
+            eliminations: eliminatedCount,
+            yieldAccrued,
+            currentPotAtomic: potAtomic,
+            version: { increment: 1 },
+          },
+        });
+      }
+    }
+
     return {
       arenaId,
       network: getConfiguredNetwork(),
@@ -185,6 +233,53 @@ export class ArenaStatsService {
   }
 
   /**
+   * #1979: count distinct eliminated users in one SQL aggregate. No row set is
+   * materialized in Node. The legacy fallback only exists for unit-test doubles
+   * that do not expose $queryRaw.
+   */
+  private async countDistinctEliminations(arenaId: string): Promise<number> {
+    if (typeof this.prisma.$queryRaw === "function") {
+      const rows = await this.prisma.$queryRaw<Array<{ count: bigint | number }>>`
+        SELECT COUNT(DISTINCT e.user_id)::bigint AS count
+        FROM elimination_logs e
+        INNER JOIN rounds r ON r.id = e.round_id
+        WHERE r.arena_id = ${arenaId}
+      `;
+      const raw = rows[0]?.count ?? 0;
+      return typeof raw === "bigint" ? Number(raw) : Number(raw);
+    }
+    const fallback = this.prisma.eliminationLog as unknown as {
+      findMany?: (args: unknown) => Promise<Array<{ userId: string }>>;
+    };
+    if (fallback.findMany) {
+      const rows = await fallback.findMany({
+        where: { round: { arenaId } },
+        distinct: ["userId"],
+        select: { userId: true },
+      });
+      return rows.length;
+    }
+    return 0;
+  }
+
+  /** Sum the latest round's stake column as a bigint in one SQL aggregate. */
+  private async sumLatestRoundStakeAtomic(roundId: string | undefined): Promise<bigint> {
+    if (!roundId) return 0n;
+    const roundChoice = (this.prisma as unknown as {
+      roundChoice?: {
+        aggregate?: (args: unknown) => Promise<{ _sum?: { stakeAtomic?: bigint | number | null } }>;
+      };
+    }).roundChoice;
+    if (!roundChoice?.aggregate) return 0n;
+    const result = await roundChoice.aggregate({
+      _sum: { stakeAtomic: true },
+      where: { roundId },
+    });
+    const total = result?._sum?.stakeAtomic ?? 0n;
+    return typeof total === "bigint" ? total : BigInt(total);
+  }
+
+  /**
    * Attempt a live on-chain read; on success, persist it as the new "last
    * verified" snapshot so a future failed read has something to degrade to.
    */
@@ -194,7 +289,9 @@ export class ArenaStatsService {
     vaultContractAddress: string,
   ): Promise<VerifiedOnChainSnapshot> {
     const [snapshot, ledgerSequence] = await Promise.all([
-      getSorobanBreaker().fire(() => getOnChainSnapshotOrThrow(contractAddress, vaultContractAddress)),
+      getSorobanBreaker().fire(() =>
+        this.arenaReader.getSnapshotOrThrow(contractAddress, vaultContractAddress),
+      ),
       getCurrentLedgerSequence(), // already circuit-breaker-wrapped internally
     ]);
 

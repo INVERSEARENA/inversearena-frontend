@@ -56,7 +56,7 @@ the transition table before it is added.
 
 The spec documents what the contract defines. The backend code does not match it.
 
-- `backend/src/services/onChainReader.ts` calls a `game_state` view function.
+- `backend/src/services/chain/arenaReader.ts` calls a `game_state` view function.
   The arena contract (`contract/arena/src/lib.rs`) has no `game_state` entry point,
   so `readOnChainGameState` cannot succeed on a deployed arena.
 - The reader's `OnChainGameState` type and `mapGameStateToStatus` use `InProgress`,

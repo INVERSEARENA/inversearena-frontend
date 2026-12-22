@@ -92,7 +92,7 @@ pub enum RwaError {
     UnknownStrategy = 16,
     /// A strategy's `withdraw` succeeded but the adapter's balance grew by
     /// less than it asked for (#1888).
-    StrategyShortPaid = 17,
+    StrategyShortPaid = 21,
     /// A strategy reports more assets than it was given plus the yield cap
     /// allows (#1888).
     StrategyOverReported = 18,

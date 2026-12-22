@@ -52,6 +52,7 @@ impl Arena {
 
     fn deploy(register: impl FnOnce(&Env) -> Address) -> Self {
         let env = Env::default();
+        env.cost_estimate().budget().reset_unlimited();
         env.mock_all_auths();
         let contract_id = register(&env);
         let vault = env.register(MockVault, ());

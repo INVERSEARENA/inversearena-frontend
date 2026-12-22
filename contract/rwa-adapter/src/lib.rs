@@ -1,10 +1,15 @@
 #![no_std]
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
+#![allow(unused_imports)]
 use soroban_sdk::{Address, Env, contract, contractimpl, token};
 
-const SECONDS_PER_YEAR: u64 = 31_536_000;
-const INDEX_SCALE: i128 = 1_000_000_000_000_000_000;
+pub(crate) const SECONDS_PER_YEAR: u64 = 31_536_000;
+pub(crate) const INDEX_SCALE: i128 = 1_000_000_000_000_000_000;
 
+mod accounting;
+mod governance;
+mod routing;
+mod yield_reserve;
 mod events;
 mod oracle;
 mod storage;
@@ -58,126 +63,11 @@ impl RwaAdapter {
     }
 
     pub fn deposit(env: Env, from: Address, amount: i128) -> Result<(), RwaError> {
-        RwaStorage::require_current_storage_version(&env)?;
-        if RwaStorage::strategy_count(&env) > 0 {
-            return strategy::deposit(&env, &from, amount);
-        }
-        from.require_auth();
-        if amount <= 0 {
-            return Err(RwaError::InvalidAmount);
-        }
-        let config = RwaStorage::load_config(&env)?;
-        let index = Self::accrue_index(&env, &config)?;
-
-        let mut pos = RwaStorage::load_position(&env, &from);
-        let shares = amount.checked_mul(INDEX_SCALE)
-            .and_then(|v| v.checked_div(index.value))
-            .ok_or(RwaError::ArithmeticOverflow)?;
-        // Too small to mint a single share at the current index: refuse it
-        // rather than take the tokens and credit nothing (#1633).
-        if shares == 0 {
-            return Err(RwaError::InvalidAmount);
-        }
-        pos.principal = pos.principal
-            .checked_add(shares)
-            .ok_or(RwaError::ArithmeticOverflow)?;
-        // Fresh position (principal was 0): reset the deposit timestamp and clear
-        // the withdrawn flag, otherwise a re-deposit after a full withdrawal would
-        // permanently fail withdraw_all()'s AlreadyWithdrawn check (#1356, #1357).
-        if pos.principal == shares {
-            pos.deposited_at = env.ledger().timestamp();
-            pos.withdrawn = false;
-        }
-        pos.index_entry = INDEX_SCALE;
-        RwaStorage::save_position(&env, &from, &pos);
-        let basis = RwaStorage::load_basis(&env, &from)
-            .checked_add(amount)
-            .ok_or(RwaError::ArithmeticOverflow)?;
-        RwaStorage::save_basis(&env, &from, basis);
-
-          let mut cfg = config;
-          cfg.total_deposited = cfg
-              .total_deposited
-              .checked_add(amount)
-              .ok_or(RwaError::ArithmeticOverflow)?;
-          cfg.principal_total = cfg
-              .principal_total
-              .checked_add(amount)
-              .ok_or(RwaError::ArithmeticOverflow)?;
-          RwaStorage::save_config(&env, &cfg);
-
-        // Transfer tokens from the depositor into this vault contract.
-        // This was previously missing, leaving the vault empty and making
-        // every subsequent withdraw_all() payout bounded by the vault's near-zero
-        // balance rather than the actual staked amount (#1299).
-        let token_client = token::TokenClient::new(&env, &cfg.stake_token);
-        let contract_addr = env.current_contract_address();
-        token_client.transfer(&from, &contract_addr, &amount);
-
-        env.events().publish(
-            (soroban_sdk::symbol_short!("dep"), from.clone(), amount),
-            cfg.total_deposited,
-        );
-        Ok(())
+        accounting::deposit(env, from, amount)
     }
 
     pub fn withdraw_all(env: Env, from: Address) -> Result<i128, RwaError> {
-        RwaStorage::require_current_storage_version(&env)?;
-        if RwaStorage::strategy_count(&env) > 0 {
-            return strategy::withdraw_all(&env, &from);
-        }
-        from.require_auth();
-        let config = RwaStorage::load_config(&env)?;
-        let index = Self::accrue_index(&env, &config)?;
-
-        let pos = RwaStorage::load_position(&env, &from);
-        if pos.principal == 0 {
-            return Err(RwaError::NoDeposit);
-        }
-        if pos.withdrawn {
-            return Err(RwaError::AlreadyWithdrawn);
-        }
-
-        let basis = RwaStorage::load_basis(&env, &from);
-        let total = Self::protected_value(&pos, index.value, basis)?;
-
-        let mut updated = pos;
-        updated.principal = 0;
-        updated.withdrawn = true;
-        RwaStorage::save_position(&env, &from, &updated);
-        RwaStorage::save_basis(&env, &from, 0);
-
-        // Decrement the global counters so get_total_deposited() reflects net deposits.
-        let mut cfg = config;
-        cfg.total_deposited = cfg.total_deposited.saturating_sub(total);
-        // principal is paid from principal accounting; yield comes from reserve.
-        cfg.principal_total = cfg.principal_total.saturating_sub(pos.principal);
-        RwaStorage::save_config(&env, &cfg);
-
-        let token_client = token::TokenClient::new(&env, &cfg.stake_token);
-        let contract_addr = env.current_contract_address();
-        let balance = token_client.balance(&contract_addr);
-        let payable = if total > balance { balance } else { total };
-        token_client.transfer(&contract_addr, &from, &payable);
-
-        if total > balance {
-            env.events().publish(
-                (soroban_sdk::symbol_short!("short"), from.clone()),
-                (total, balance),
-            );
-        }
-
-        env.events().publish(
-            (
-                soroban_sdk::symbol_short!("wdraw"),
-                from.clone(),
-                payable,
-                payable.saturating_sub(pos.principal),
-            ),
-            cfg.total_deposited,
-        );
-
-        Ok(payable)
+        accounting::withdraw_all(env, from)
     }
 
     /// Withdraw `amount` tokens from `from`'s position, leaving the remainder
@@ -193,122 +83,11 @@ impl RwaAdapter {
     /// `withdraw_all`; a shortfall is surfaced with the `short` event and the
     /// returned value is what was actually paid.
     pub fn withdraw(env: Env, from: Address, amount: i128) -> Result<i128, RwaError> {
-        RwaStorage::require_current_storage_version(&env)?;
-        if RwaStorage::strategy_count(&env) > 0 {
-            return strategy::withdraw(&env, &from, amount);
-        }
-        from.require_auth();
-        if amount <= 0 {
-            return Err(RwaError::InvalidAmount);
-        }
-        let config = RwaStorage::load_config(&env)?;
-        let index = Self::accrue_index(&env, &config)?;
-
-        let pos = RwaStorage::load_position(&env, &from);
-        if pos.principal == 0 {
-            return Err(RwaError::NoDeposit);
-        }
-        if pos.withdrawn {
-            return Err(RwaError::AlreadyWithdrawn);
-        }
-
-        let basis = RwaStorage::load_basis(&env, &from);
-        let value = Self::protected_value(&pos, index.value, basis)?;
-        if amount > value {
-            return Err(RwaError::InsufficientBalance);
-        }
-
-        let token_client = token::TokenClient::new(&env, &config.stake_token);
-        let contract_addr = env.current_contract_address();
-        let balance = token_client.balance(&contract_addr);
-        let payable = if amount > balance { balance } else { amount };
-        if payable <= 0 {
-            return Err(RwaError::InsufficientBalance);
-        }
-
-        let entry = if pos.index_entry == 0 {
-            INDEX_SCALE
-        } else {
-            pos.index_entry
-        };
-        // Burn the shares backing `payable`, rounding up so the position is
-        // never left holding more value than the tokens it was paid.
-        let burn = if payable >= value {
-            pos.principal
-        } else {
-            let numerator = payable
-                .checked_mul(entry)
-                .ok_or(RwaError::ArithmeticOverflow)?;
-            let rounded_up = numerator
-                .checked_add(index.value.checked_sub(1).ok_or(RwaError::ArithmeticOverflow)?)
-                .ok_or(RwaError::ArithmeticOverflow)?
-                .checked_div(index.value)
-                .ok_or(RwaError::ArithmeticOverflow)?;
-            core::cmp::min(rounded_up, pos.principal)
-        };
-
-        let mut updated = pos;
-        updated.principal = pos.principal.saturating_sub(burn);
-        if updated.principal == 0 {
-            updated.withdrawn = true;
-        }
-        RwaStorage::save_position(&env, &from, &updated);
-        // Paid-out principal leaves the basis; a fully burned position keeps
-        // none, so any rounding dust is not carried into a fresh position.
-        let remaining_basis = if updated.principal == 0 {
-            0
-        } else {
-            basis.saturating_sub(payable).max(0)
-        };
-        RwaStorage::save_basis(&env, &from, remaining_basis);
-
-        let mut cfg = config;
-        cfg.total_deposited = cfg.total_deposited.saturating_sub(payable);
-        // For partial withdrawals from principal, reduce principal accounting by the
-        // principal portion withdrawn (capped to what was tracked).
-        let principal_withdrawn = core::cmp::min(payable, pos.principal);
-        cfg.principal_total = cfg.principal_total.saturating_sub(principal_withdrawn);
-        RwaStorage::save_config(&env, &cfg);
-
-        token_client.transfer(&contract_addr, &from, &payable);
-
-        if amount > balance {
-            env.events().publish(
-                (soroban_sdk::symbol_short!("short"), from.clone()),
-                (amount, balance),
-            );
-        }
-
-        env.events().publish(
-            (
-                soroban_sdk::symbol_short!("wdraw"),
-                from.clone(),
-                payable,
-                0i128,
-            ),
-            cfg.total_deposited,
-        );
-
-        Ok(payable)
+        accounting::withdraw(env, from, amount)
     }
 
     pub fn balance_of(env: Env, user: Address) -> i128 {
-        if RwaStorage::strategy_count(&env) > 0 {
-            return strategy::shares_value(&env, &user);
-        }
-        RwaStorage::load_config(&env)
-            .map(|config| {
-                let pos = RwaStorage::load_position(&env, &user);
-                if pos.withdrawn {
-                    0
-                } else {
-                    let basis = RwaStorage::load_basis(&env, &user);
-                    Self::accrue_index(&env, &config)
-                        .and_then(|index| Self::protected_value(&pos, index.value, basis))
-                        .unwrap_or(0)
-                }
-            })
-            .unwrap_or(0)
+        accounting::balance_of(env, user)
     }
 
     /// Return the stake token and oracle this vault was initialised with
@@ -321,66 +100,30 @@ impl RwaAdapter {
     /// # Errors
     /// - `RwaError::NotInitialized` if `initialize` has not been called.
     pub fn config(env: Env) -> Result<VaultConfig, RwaError> {
-        let config = RwaStorage::load_config(&env)?;
-        Ok(VaultConfig {
-            stake_token: config.stake_token,
-            oracle: config.oracle,
-        })
+        accounting::config(env)
     }
 
     pub fn fund_yield_reserve(env: Env, from: Address, amount: i128) -> Result<(), RwaError> {
-        RwaStorage::require_current_storage_version(&env)?;
-        from.require_auth();
-        let config = RwaStorage::load_config(&env)?;
-        if config.admin != from {
-            return Err(RwaError::NotAuthorized);
-        }
-        if amount <= 0 {
-            return Err(RwaError::InvalidAmount);
-        }
-        let token_client = token::TokenClient::new(&env, &config.stake_token);
-        let contract_addr = env.current_contract_address();
-        token_client.transfer(&from, &contract_addr, &amount);
-        let mut cfg = config;
-        cfg.yield_reserve = cfg
-            .yield_reserve
-            .checked_add(amount)
-            .ok_or(RwaError::ArithmeticOverflow)?;
-        RwaStorage::save_config(&env, &cfg);
-        env.events()
-            .publish((soroban_sdk::symbol_short!("yres_f"), from.clone(), amount), cfg.yield_reserve);
-        Ok(())
+        yield_reserve::fund_yield_reserve(env, from, amount)
     }
 
     pub fn get_principal_total(env: Env) -> i128 {
-        RwaStorage::load_config(&env)
-            .map(|c| c.principal_total)
-            .unwrap_or(0)
+        accounting::get_principal_total(env)
     }
 
     pub fn get_yield_reserve(env: Env) -> i128 {
-        RwaStorage::load_config(&env)
-            .map(|c| c.yield_reserve)
-            .unwrap_or(0)
+        accounting::get_yield_reserve(env)
     }
 
     /// Net assets owed to depositors. With strategies registered this is the
     /// sum of `strategy.total_assets()`; otherwise it is the legacy counter.
     pub fn get_total_deposited(env: Env) -> i128 {
-        if RwaStorage::strategy_count(&env) > 0 {
-            return strategy::total_assets(&env);
-        }
-        RwaStorage::load_config(&env)
-            .map(|c| c.total_deposited)
-            .unwrap_or(0)
+        accounting::get_total_deposited(env)
     }
 
     /// Factory whose `is_approved_vault` gates `add_strategy` (#1848).
     pub fn set_factory(env: Env, factory: Address) -> Result<(), RwaError> {
-        let config = RwaStorage::load_config(&env)?;
-        config.admin.require_auth();
-        RwaStorage::set_factory(&env, &factory);
-        Ok(())
+        governance::set_factory(env, factory)
     }
 
     /// Register `strategy` with an allocation cap. `cap_bps` is a fraction of
@@ -388,56 +131,12 @@ impl RwaAdapter {
     /// approved vault on the factory set by `set_factory`, and must not report a
     /// vault or token other than this adapter's.
     pub fn add_strategy(env: Env, strategy: Address, cap_bps: u32) -> Result<(), RwaError> {
-        let config = RwaStorage::load_config(&env)?;
-        config.admin.require_auth();
-        if cap_bps == 0 || cap_bps > 10_000 {
-            return Err(RwaError::InvalidAmount);
-        }
-        let factory = RwaStorage::load_factory(&env).ok_or(RwaError::NotInitialized)?;
-        if !strategy::ApprovedVaultClient::new(&env, &factory).is_approved_vault(&strategy) {
-            return Err(RwaError::StrategyNotApproved);
-        }
-        strategy::require_binding(&env, &strategy, &config.stake_token)?;
-        let mut list = RwaStorage::load_strategies(&env);
-        for record in list.iter() {
-            if record.address == strategy {
-                return Err(RwaError::InvalidAmount);
-            }
-        }
-        strategy::reject_transfer_fees(&env, &config.admin)?;
-        if list.is_empty() {
-            RwaStorage::set_strategy_synced_at(&env, env.ledger().timestamp());
-        }
-        // Whatever it already holds did not come from this adapter.
-        RwaStorage::set_strategy_book(&env, &strategy, 0);
-        list.push_back(types::StrategyRecord {
-            address: strategy.clone(),
-            cap_bps,
-        });
-        RwaStorage::save_strategies(&env, &list);
-        events::strategy_added(&env, &strategy, cap_bps);
-        Ok(())
+        routing::add_strategy(env, strategy, cap_bps)
     }
 
     /// Remove a strategy that reports zero assets.
     pub fn remove_strategy(env: Env, strategy: Address) -> Result<(), RwaError> {
-        let config = RwaStorage::load_config(&env)?;
-        config.admin.require_auth();
-        let list = RwaStorage::load_strategies(&env);
-        strategy::require_known(&list, &strategy)?;
-        if strategy::StrategyClient::new(&env, &strategy).total_assets() != 0 {
-            return Err(RwaError::StrategyNotEmpty);
-        }
-        let mut next = soroban_sdk::Vec::new(&env);
-        for record in list.iter() {
-            if record.address != strategy {
-                next.push_back(record);
-            }
-        }
-        RwaStorage::save_strategies(&env, &next);
-        RwaStorage::remove_strategy_book(&env, &strategy);
-        events::strategy_removed(&env, &strategy);
-        Ok(())
+        routing::remove_strategy(env, strategy)
     }
 
     /// Move `amount` of the stake token from one strategy to another.
@@ -448,45 +147,11 @@ impl RwaAdapter {
     /// reports more assets than it can have is refused; a source that does is
     /// not, so it can be emptied.
     pub fn rebalance(env: Env, from: Address, to: Address, amount: i128) -> Result<(), RwaError> {
-        let config = RwaStorage::load_config(&env)?;
-        config.admin.require_auth();
-        env.current_contract_address().require_auth();
-        if amount <= 0 {
-            return Err(RwaError::InvalidAmount);
-        }
-        let list = RwaStorage::load_strategies(&env);
-        strategy::require_known(&list, &from)?;
-        strategy::require_known(&list, &to)?;
-        let allowance = strategy::yield_allowance(&env);
-        strategy::checked_assets(&env, &to, allowance)?;
-        let amount = strategy::pull_from(&env, &from, amount)?
-            .ok_or(RwaError::InsufficientBalance)?;
-        // `amount` is sitting in the adapter, so strategy totals no longer
-        // include it. Caps are a fraction of the whole pool, including it.
-        let assets = strategy::total_assets(&env)
-            .checked_add(amount)
-            .ok_or(RwaError::ArithmeticOverflow)?;
-        let mut room = 0i128;
-        for record in list.iter() {
-            if record.address == to {
-                let held = strategy::checked_assets(&env, &to, allowance)?;
-                let cap = assets
-                    .checked_mul(record.cap_bps as i128)
-                    .and_then(|v| v.checked_div(10_000))
-                    .ok_or(RwaError::ArithmeticOverflow)?;
-                room = cap.saturating_sub(held);
-            }
-        }
-        if amount > room {
-            return Err(RwaError::CapExceeded);
-        }
-        strategy::push_to(&env, &to, amount)?;
-        events::rebalanced(&env, &from, &to, amount);
-        Ok(())
+        routing::rebalance(env, from, to, amount)
     }
 
     pub fn get_strategies(env: Env) -> soroban_sdk::Vec<types::StrategyRecord> {
-        RwaStorage::load_strategies(&env)
+        routing::get_strategies(env)
     }
 
     /// Checkpoint the index using the previous rate, then begin applying the
@@ -495,99 +160,22 @@ impl RwaAdapter {
     /// With strategies registered, also check their reported assets and
     /// accept their yield, at most once per `YIELD_PERIOD_SECS` (#1888).
     pub fn sync(env: Env) -> Result<(), RwaError> {
-        let config = RwaStorage::load_config(&env)?;
-        strategy::sync(&env)?;
-        let index = Self::accrue_index(&env, &config)?;
-        env.events().publish((soroban_sdk::symbol_short!("sync"),), index.value);
-        Ok(())
+        routing::sync(env)
     }
 
     /// Propose a new admin. The current admin must authorize the proposal.
     /// The proposed admin must call `accept_admin` to complete the transfer.
     pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), RwaError> {
-        RwaStorage::require_current_storage_version(&env)?;
-        let config = RwaStorage::load_config(&env)?;
-        config.admin.require_auth();
-        RwaStorage::save_pending_admin(&env, &PendingAdmin { new_admin });
-        Ok(())
+        governance::propose_admin(env, new_admin)
     }
 
     /// Accept a pending admin transfer. Only the proposed admin may call this.
     pub fn accept_admin(env: Env) -> Result<(), RwaError> {
-        RwaStorage::require_current_storage_version(&env)?;
-        let pending = RwaStorage::load_pending_admin(&env).ok_or(RwaError::NoPendingAdmin)?;
-        pending.new_admin.require_auth();
-        let mut config = RwaStorage::load_config(&env)?;
-        let old_admin = config.admin.clone();
-        config.admin = pending.new_admin;
-        RwaStorage::save_config(&env, &config);
-        RwaStorage::delete_pending_admin(&env);
-        env.events().publish(
-            (soroban_sdk::symbol_short!("admin_ch"),),
-            (old_admin, config.admin.clone()),
-        );
-        Ok(())
+        governance::accept_admin(env)
     }
 
     pub fn upgrade(env: Env, new_wasm_hash: soroban_sdk::BytesN<32>) -> Result<(), RwaError> {
-        RwaStorage::require_current_storage_version(&env)?;
-        let config = RwaStorage::load_config(&env)?;
-        config.admin.require_auth();
-        env.deployer()
-            .update_current_contract_wasm(new_wasm_hash.clone());
-        env.events()
-            .publish((soroban_sdk::symbol_short!("upgrade"),), new_wasm_hash);
-        Ok(())
-    }
-
-    fn accrue_index(env: &Env, config: &RwaConfig) -> Result<YieldIndex, RwaError> {
-        let now = env.ledger().timestamp();
-        let mut index = RwaStorage::load_yield_index(env).unwrap_or(YieldIndex {
-            value: INDEX_SCALE, last_updated: now,
-            rate_bps: oracle::fetch_yield_bps(env, &config.oracle),
-        });
-        let elapsed = now.saturating_sub(index.last_updated) as i128;
-        if elapsed > 0 {
-            let gain = (index.rate_bps as i128).checked_mul(elapsed)
-                .and_then(|v| v.checked_mul(INDEX_SCALE))
-                .and_then(|v| v.checked_div(10_000))
-                .and_then(|v| v.checked_div(SECONDS_PER_YEAR as i128))
-                .ok_or(RwaError::ArithmeticOverflow)?;
-            index.value = index.value.checked_add(gain).ok_or(RwaError::ArithmeticOverflow)?;
-        }
-        index.last_updated = now;
-        index.rate_bps = oracle::fetch_yield_bps(env, &config.oracle);
-        RwaStorage::save_yield_index(env, &index);
-        Ok(index)
-    }
-
-    /// A position's value, never below the principal it deposited and has
-    /// not withdrawn (#1633).
-    ///
-    /// Shares are minted by flooring `amount * INDEX_SCALE / index`, so once
-    /// the index is above `INDEX_SCALE` a deposit is credited up to one share
-    /// less than it paid, and an arena that refunds exactly its entry fees
-    /// came up short — locking a whole entry fee in its contract. The index
-    /// never decreases (rates are unsigned), so the exact value is always at
-    /// least the basis: taking the maximum only undoes that rounding and can
-    /// never pay out more than was deposited plus accrued yield. Positions
-    /// from before this change have no basis and are valued as before.
-    fn protected_value(
-        pos: &types::YieldAccrual,
-        index: i128,
-        basis: i128,
-    ) -> Result<i128, RwaError> {
-        if pos.principal == 0 || pos.withdrawn {
-            return Ok(0);
-        }
-        Ok(Self::position_value(pos, index)?.max(basis))
-    }
-
-    fn position_value(pos: &types::YieldAccrual, index: i128) -> Result<i128, RwaError> {
-        if pos.principal == 0 || pos.withdrawn { return Ok(0); }
-        let entry = if pos.index_entry == 0 { INDEX_SCALE } else { pos.index_entry };
-        pos.principal.checked_mul(index).and_then(|v| v.checked_div(entry))
-            .ok_or(RwaError::ArithmeticOverflow)
+        governance::upgrade(env, new_wasm_hash)
     }
 }
 

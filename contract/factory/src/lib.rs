@@ -1,10 +1,18 @@
 #![no_std]
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 
+mod bonds;
 mod events;
+mod config;
+mod governance;
+mod pools;
+mod registry;
 mod snapshot_tests;
 mod storage;
 pub mod types;
+
+#[cfg(test)]
+mod bond_tests;
 
 #[cfg(test)]
 mod index_tests;
@@ -20,6 +28,7 @@ mod registry_lifecycle_tests;
 
 use storage::{CreatorStakeRecord, FactoryStorage};
 use types::{
+    BondConfig, BondTier, CreatorBond,
     ArenaMetadata, ArenaStatus, FactoryError, PoolConfig, PoolIntegration, RegistryEntry,
     RegistryKind, RegistryState, VaultConfig,
 };
@@ -66,6 +75,10 @@ pub trait ArenaInterface {
     /// Set right after `initialize`; see arena's `set_start_deadline` (#1579).
     fn set_start_deadline(env: Env, deadline: u64);
     fn set_option_count(env: Env, option_count: u32);
+    fn set_extra_life_enabled(env: Env, enabled: bool);
+    /// Set right after `initialize` for a 1v1 challenge (#1925).
+    fn configure_challenge(env: Env, host: Address, players: Vec<Address>);
+    fn join_arena(env: Env, player: Address);
 }
 
 /// Local stub for the RWA adapter's `config()` read (#1634). Local for the
@@ -90,7 +103,9 @@ const MAX_START_DELAY_SECONDS: u64 = 2_592_000;
 /// Bumped to 2 for #1583: adds `set_global_pause` and `is_globally_paused`.
 /// Bumped to 3 for #1572: adds `get_active_pool_count`, a read-only view of
 /// a host's current Active-pool count for rematch headroom checks.
-const CONTRACT_VERSION: u32 = 3;
+/// Bumped to 4 for #1924 and #1925: adds `set_refund_keeper`, `refund_keeper`,
+/// `set_challenge_host`, `challenge_host` and `create_challenge`.
+const CONTRACT_VERSION: u32 = 4;
 
 /// The decimal precision `min_stake` is denominated in, matching Stellar's
 /// native asset (and the staking contract's own `MIN_INITIAL_STAKE`
@@ -549,6 +564,25 @@ impl FactoryContract {
         FactoryStorage::live_use(&env, &kind, &address)
     }
 
+    /// Whether any of an arena's three integrations is `Disabled` (#1973).
+    ///
+    /// Arenas call this at `join_arena` / `start_round` and in `wind_down`.
+    /// `Deprecated` does not count: deprecation only stops new pools, and
+    /// arenas already on the entry stay settleable (#1688). An entry that
+    /// predates the lifecycle reads as `Active`, so legacy integrations are
+    /// never reported disabled. Three keyed reads, O(1).
+    pub fn dependency_disabled(env: Env, vault: Address, oracle: Address, token: Address) -> bool {
+        [
+            (RegistryKind::Vault, vault),
+            (RegistryKind::Oracle, oracle),
+            (RegistryKind::Token, token),
+        ]
+        .iter()
+        .any(|(kind, address)| {
+            matches!(Self::lifecycle_of(&env, kind, address).state, RegistryState::Disabled)
+        })
+    }
+
     /// Returns up to 50 supported tokens starting at the requested offset.
     pub fn list_supported_tokens(env: Env, offset: u32, limit: u32) -> Vec<Address> {
         FactoryStorage::list_supported_tokens(&env, offset, limit)
@@ -568,6 +602,55 @@ impl FactoryContract {
 
     pub fn get_max_active_pools(env: Env) -> u32 {
         FactoryStorage::load_max_active_pools(&env)
+    }
+
+    /// Set the bond token, tier table and unbonding delay (#1971). An empty
+    /// `tiers` turns tiers off, so every creator gets `max_active_pools`.
+    pub fn set_bond_config(
+        env: Env,
+        token: Address,
+        tiers: Vec<BondTier>,
+        unbonding_delay: u64,
+    ) -> Result<(), FactoryError> {
+        FactoryStorage::require_current_storage_version(&env)?;
+        Self::require_admin(&env)?;
+        bonds::set_config(&env, token, tiers, unbonding_delay)
+    }
+
+    pub fn get_bond_config(env: Env) -> Option<BondConfig> {
+        bonds::load_config(&env)
+    }
+
+    pub fn get_bond(env: Env, creator: Address) -> CreatorBond {
+        bonds::load_bond(&env, &creator)
+    }
+
+    /// Active pools `creator` may have under their bond tier (#1971).
+    pub fn get_creator_pool_limit(env: Env, creator: Address) -> u32 {
+        bonds::pool_limit(&env, &creator)
+    }
+
+    pub fn deposit_bond(env: Env, creator: Address, amount: i128) -> Result<CreatorBond, FactoryError> {
+        FactoryStorage::require_current_storage_version(&env)?;
+        if FactoryStorage::is_paused(&env) {
+            return Err(FactoryError::ContractPaused);
+        }
+        creator.require_auth();
+        bonds::deposit(&env, &creator, amount)
+    }
+
+    /// Start unbonding part of a bond (#1971). Not gated by pause, so a
+    /// creator can always get their funds back.
+    pub fn request_unbond(env: Env, creator: Address, amount: i128) -> Result<CreatorBond, FactoryError> {
+        FactoryStorage::require_current_storage_version(&env)?;
+        creator.require_auth();
+        bonds::request_unbond(&env, &creator, amount)
+    }
+
+    pub fn withdraw_unbonded(env: Env, creator: Address) -> Result<i128, FactoryError> {
+        FactoryStorage::require_current_storage_version(&env)?;
+        creator.require_auth();
+        bonds::withdraw_unbonded(&env, &creator)
     }
 
     /// Return how many Active pools `host` currently has (#1572).
@@ -621,6 +704,46 @@ impl FactoryContract {
     /// arena's fund-moving entry points.
     pub fn is_globally_paused(env: Env) -> bool {
         FactoryStorage::is_globally_paused(&env)
+    }
+
+    /// Set or clear the account that may push refunds (#1924).
+    // It may call `ArenaContract::refund_batch` on every arena this factory deployed.
+    //
+    // The keeper can only send a cancelled arena's refunds to the players (or
+    // sponsors) they already belong to, so a hot key is acceptable here.
+    //
+    // # Events
+    // Emits `KEEPER` with the new keeper, or `None` when cleared.
+    pub fn set_refund_keeper(env: Env, keeper: Option<Address>) -> Result<(), FactoryError> {
+        FactoryStorage::require_current_storage_version(&env)?;
+        Self::require_admin(&env)?;
+        FactoryStorage::save_refund_keeper(&env, keeper.clone());
+        env.events().publish((symbol_short!("KEEPER"),), (keeper,));
+        Ok(())
+    }
+
+    /// The account allowed to push refunds, if one is set (#1924).
+    pub fn refund_keeper(env: Env) -> Option<Address> {
+        FactoryStorage::load_refund_keeper(&env)
+    }
+
+    /// Set or clear the neutral account that hosts 1v1 challenges (#1925).
+    // It starts and resolves their rounds. Clearing it stops new challenges;
+    // existing ones keep the host they were created with.
+    //
+    // # Events
+    // Emits `CHL_HOST` with the new host, or `None` when cleared.
+    pub fn set_challenge_host(env: Env, host: Option<Address>) -> Result<(), FactoryError> {
+        FactoryStorage::require_current_storage_version(&env)?;
+        Self::require_admin(&env)?;
+        FactoryStorage::save_challenge_host(&env, host.clone());
+        env.events().publish((symbol_short!("CHL_HOST"),), (host,));
+        Ok(())
+    }
+
+    /// The account that hosts 1v1 challenges, if one is set (#1925).
+    pub fn challenge_host(env: Env) -> Option<Address> {
+        FactoryStorage::load_challenge_host(&env)
     }
 
     /// The factory's current protocol admin (#1629).
@@ -684,7 +807,67 @@ impl FactoryContract {
         }
         host.require_auth();
         FactoryStorage::load_admin(&env)?;
+        Self::deploy_pool(&env, &host, &config, &metadata_hash, None)
+    }
 
+    /// Challenge one opponent to a 1v1 arena (#1925).
+    //
+    // Deploys a two-player pool and seats the challenger in the same call, so
+    // their entry fee is escrowed from the start. With an `opponent`, only the
+    // two players may join; without one, the second seat goes to whoever joins
+    // first. If nobody does by `start_deadline`, `cancel_unstarted` makes the
+    // stake refundable.
+    //
+    // Differs from `create_pool` in who holds the host's powers: the factory's
+    // `challenge_host`, because a player who could ban or cancel on the other
+    // would not be playing fair. Challengers therefore need no host whitelist
+    // entry and lock no creator stake beyond their own entry fee. They are
+    // still bound by `max_active_pools`.
+    //
+    // # Errors
+    // - `FactoryError::ChallengesDisabled` while no `challenge_host` is set.
+    // - `FactoryError::InvalidConfig` unless `min_players` and `max_players`
+    //   are both 2, and when challenging oneself.
+    // - Otherwise as `create_pool`.
+    pub fn create_challenge(
+        env: Env,
+        challenger: Address,
+        opponent: Option<Address>,
+        config: PoolConfig,
+        metadata_hash: BytesN<32>,
+    ) -> Result<Address, FactoryError> {
+        FactoryStorage::require_current_storage_version(&env)?;
+        if FactoryStorage::is_paused(&env) {
+            return Err(FactoryError::ContractPaused);
+        }
+        challenger.require_auth();
+        let arena_host =
+            FactoryStorage::load_challenge_host(&env).ok_or(FactoryError::ChallengesDisabled)?;
+        if config.min_players != 2
+            || config.max_players != 2
+            || opponent.as_ref() == Some(&challenger)
+        {
+            return Err(FactoryError::InvalidConfig);
+        }
+        let mut allowed = Vec::new(&env);
+        if let Some(opponent) = opponent {
+            allowed.push_back(challenger.clone());
+            allowed.push_back(opponent);
+        }
+        Self::deploy_pool(&env, &challenger, &config, &metadata_hash, Some((arena_host, allowed)))
+    }
+
+    /// Validate `config`, deploy its arena and register it under `host`.
+    ///
+    /// `challenge` carries the neutral arena host and the allow-list of a 1v1
+    /// challenge (#1925). The caller has already authorised `host`.
+    fn deploy_pool(
+        env: &Env,
+        host: &Address,
+        config: &PoolConfig,
+        metadata_hash: &BytesN<32>,
+        challenge: Option<(Address, Vec<Address>)>,
+    ) -> Result<Address, FactoryError> {
         if config.round_duration < MIN_ROUND_DURATION
             || config.round_duration > MAX_ROUND_DURATION
             || config.min_players < MIN_PLAYERS
@@ -704,55 +887,67 @@ impl FactoryContract {
         {
             return Err(FactoryError::InvalidStartDeadline);
         }
-        if !FactoryStorage::is_whitelisted(&env, &host) {
+        if challenge.is_none() && !FactoryStorage::is_whitelisted(env, host) {
             return Err(FactoryError::HostNotWhitelisted);
         }
         if config.entry_fee <= 0 {
             return Err(FactoryError::EntryFeeTooLow);
         }
-        if !FactoryStorage::is_supported_token(&env, &config.stake_token) {
+        if !FactoryStorage::is_supported_token(env, &config.stake_token) {
             return Err(FactoryError::UnsupportedToken);
         }
-        let min_stake = FactoryStorage::load_min_stake(&env)?;
-        let effective_min_stake = Self::normalize_min_stake(&env, &config.stake_token, min_stake)?;
+        let min_stake = FactoryStorage::load_min_stake(env)?;
+        let effective_min_stake = Self::normalize_min_stake(env, &config.stake_token, min_stake)?;
         if config.entry_fee < effective_min_stake {
             return Err(FactoryError::StakeBelowMinimum);
         }
-        if !FactoryStorage::is_approved_vault(&env, &config.yield_vault) {
+        if !FactoryStorage::is_approved_vault(env, &config.yield_vault) {
             return Err(FactoryError::InvalidVault);
         }
-        if !FactoryStorage::is_approved_oracle(&env, &config.oracle_contract) {
+        if !FactoryStorage::is_approved_oracle(env, &config.oracle_contract) {
             return Err(FactoryError::InvalidOracle);
         }
         // #1688: a deprecated or disabled integration is not accepted for a
         // new arena. Arenas that already use it keep working.
-        Self::require_active(&env, &RegistryKind::Token, &config.stake_token)?;
-        Self::require_active(&env, &RegistryKind::Vault, &config.yield_vault)?;
-        Self::require_active(&env, &RegistryKind::Oracle, &config.oracle_contract)?;
-        Self::check_vault_compatibility(&env, &config)?;
+        Self::require_active(env, &RegistryKind::Token, &config.stake_token)?;
+        Self::require_active(env, &RegistryKind::Vault, &config.yield_vault)?;
+        Self::require_active(env, &RegistryKind::Oracle, &config.oracle_contract)?;
+        Self::check_vault_compatibility(env, config)?;
 
-        // Check active pool limit for this host
-        let max_pools = FactoryStorage::load_max_active_pools(&env);
-        let active = FactoryStorage::load_active_pool_count(&env, &host);
+        // Check active pool limit for this host. A challenger is a player,
+        // not a creator, so bond tiers (#1971) only apply to `create_pool`.
+        let max_pools = if challenge.is_none() {
+            bonds::pool_limit(env, host)
+        } else {
+            FactoryStorage::load_max_active_pools(env)
+        };
+        let active = FactoryStorage::load_active_pool_count(env, host);
         if active >= max_pools {
             return Err(FactoryError::MaxActivePoolsReached);
         }
 
-        let wasm_hash = FactoryStorage::load_arena_wasm_hash(&env)?;
-        let pool_id = FactoryStorage::next_pool_id(&env)?;
+        let wasm_hash = FactoryStorage::load_arena_wasm_hash(env)?;
+        let pool_id = FactoryStorage::next_pool_id(env)?;
 
         // Collect the creator's stake into the factory *before* deploying, so a
         // host genuinely locks `entry_fee` of skin-in-the-game on-chain rather
         // than the factory merely recording a stake it never held.
-        Self::collect_creator_stake(&env, &host, &config.stake_token, config.entry_fee);
+        // A challenger is a player: their own entry fee is the stake.
+        let creator_stake = if challenge.is_none() { config.entry_fee } else { 0 };
+        if creator_stake > 0 {
+            Self::collect_creator_stake(env, host, &config.stake_token, creator_stake);
+        }
 
         let arena = env
             .deployer()
-            .with_current_contract(Self::salt_for_pool(&env, pool_id))
+            .with_current_contract(Self::salt_for_pool(env, pool_id))
             .deploy_v2(wasm_hash, ());
 
-        ArenaClient::new(&env, &arena).initialize(
-            &host,
+        // `initialize` needs its admin's authorisation. The factory can give its
+        // own, then hand a challenge to its real host below.
+        let factory = env.current_contract_address();
+        ArenaClient::new(env, &arena).initialize(
+            if challenge.is_none() { host } else { &factory },
             &config.stake_token,
             &config.yield_vault,
             &config.entry_fee,
@@ -763,19 +958,22 @@ impl FactoryContract {
             &config.max_players,
             &config.round_duration,
         );
-        ArenaClient::new(&env, &arena).set_start_deadline(&config.start_deadline);
-        ArenaClient::new(&env, &arena).set_option_count(&config.option_count);
+        ArenaClient::new(env, &arena).set_start_deadline(&config.start_deadline);
+        ArenaClient::new(env, &arena).set_option_count(&config.option_count);
+        if config.extra_life_enabled {
+            ArenaClient::new(env, &arena).set_extra_life_enabled(&true);
+        }
 
         FactoryStorage::save_creator_stake(
             &env,
             &arena,
             &CreatorStakeRecord {
                 creator: host.clone(),
-                amount: config.entry_fee,
+                amount: creator_stake,
                 stake_token: config.stake_token.clone(),
             },
         );
-        FactoryStorage::increment_active_pool_count(&env, &host);
+        FactoryStorage::increment_active_pool_count(env, host);
 
         let pool_metadata = ArenaMetadata {
             arena_address: arena.clone(),
@@ -786,8 +984,8 @@ impl FactoryContract {
             created_at: env.ledger().timestamp(),
             metadata_hash: metadata_hash.clone(),
         };
-        FactoryStorage::save_pool(&env, pool_id, &pool_metadata);
-        FactoryStorage::increment_pool_count(&env);
+        FactoryStorage::save_pool(env, pool_id, &pool_metadata);
+        FactoryStorage::increment_pool_count(env);
 
         // #1688: record which integrations this pool was created with, so
         // the factory can tell which registry entries still carry
@@ -801,16 +999,16 @@ impl FactoryContract {
                 oracle_contract: config.oracle_contract.clone(),
             },
         );
-        FactoryStorage::increment_live_use(&env, &RegistryKind::Token, &config.stake_token);
-        FactoryStorage::increment_live_use(&env, &RegistryKind::Vault, &config.yield_vault);
-        FactoryStorage::increment_live_use(&env, &RegistryKind::Oracle, &config.oracle_contract);
+        FactoryStorage::increment_live_use(env, &RegistryKind::Token, &config.stake_token);
+        FactoryStorage::increment_live_use(env, &RegistryKind::Vault, &config.yield_vault);
+        FactoryStorage::increment_live_use(env, &RegistryKind::Oracle, &config.oracle_contract);
 
         // #1613: update secondary indexes atomically with pool creation.
-        FactoryStorage::index_host_pool(&env, &host, pool_id);
-        FactoryStorage::index_pool_status(&env, pool_id, &ArenaStatus::Active);
+        FactoryStorage::index_host_pool(env, host, pool_id);
+        FactoryStorage::index_pool_status(env, pool_id, &ArenaStatus::Active);
 
         // #1607: emit via typed helper with normalized topics + versioned payload.
-        events::pool_created(&env, &host, pool_id, &arena, config.entry_fee);
+        events::pool_created(env, host, pool_id, &arena, config.entry_fee);
         env.events().publish(
             (symbol_short!("POOL_CRE"),),
             (
@@ -821,9 +1019,15 @@ impl FactoryContract {
                 config.min_players,
                 config.max_players,
                 config.round_duration,
-                metadata_hash,
+                metadata_hash.clone(),
             ),
         );
+        // Last, so the factory's records exist before the stake moves.
+        if let Some((arena_host, allowed)) = challenge {
+            let client = ArenaClient::new(env, &arena);
+            client.configure_challenge(&arena_host, &allowed);
+            client.join_arena(host);
+        }
         Ok(arena)
     }
 
@@ -902,8 +1106,7 @@ impl FactoryContract {
     /// Separated out so the collection logic can be exercised directly in unit
     /// tests without standing up a full arena deployment.
     fn collect_creator_stake(env: &Env, host: &Address, stake_token: &Address, amount: i128) {
-        let token_client = token::TokenClient::new(env, stake_token);
-        token_client.transfer(host, &env.current_contract_address(), &amount);
+        pools::collect_creator_stake(env, host, stake_token, amount);
     }
 
     /// Scale the admin-configured `min_stake` (denominated in
@@ -917,33 +1120,7 @@ impl FactoryContract {
         stake_token: &Address,
         min_stake: i128,
     ) -> Result<i128, FactoryError> {
-        let token_decimals = token::TokenClient::new(env, stake_token).decimals();
-        if token_decimals == MIN_STAKE_REFERENCE_DECIMALS {
-            return Ok(min_stake);
-        }
-        if token_decimals > MIN_STAKE_REFERENCE_DECIMALS {
-            let scale = 10i128
-                .checked_pow(token_decimals - MIN_STAKE_REFERENCE_DECIMALS)
-                .ok_or(FactoryError::ArithmeticOverflow)?;
-            min_stake
-                .checked_mul(scale)
-                .ok_or(FactoryError::ArithmeticOverflow)
-        } else {
-            let scale = 10i128
-                .checked_pow(MIN_STAKE_REFERENCE_DECIMALS - token_decimals)
-                .ok_or(FactoryError::ArithmeticOverflow)?;
-            // Round up: a token with fewer decimals than the reference must
-            // never let a floor computation round down to a weaker minimum
-            // than intended.
-            let (quotient, remainder) = (min_stake / scale, min_stake % scale);
-            if remainder == 0 {
-                Ok(quotient)
-            } else {
-                quotient
-                    .checked_add(1)
-                    .ok_or(FactoryError::ArithmeticOverflow)
-            }
-        }
+        pools::normalize_min_stake(env, stake_token, min_stake)
     }
 
     /// Update the status of a deployed arena pool.
@@ -1094,19 +1271,12 @@ impl FactoryContract {
     /// An entry that predates the lifecycle — an unknown legacy entry — reads
     /// as `Active` with ledger `0` and reason `legacy`.
     fn lifecycle_of(env: &Env, kind: &RegistryKind, address: &Address) -> RegistryEntry {
-        FactoryStorage::load_lifecycle(env, kind, address).unwrap_or(RegistryEntry {
-            state: RegistryState::Active,
-            effective_ledger: 0,
-            reason: Symbol::new(env, "legacy"),
-        })
+        registry::lifecycle_of(env, kind, address)
     }
 
     /// Reject an entry that is not `Active` (#1688).
     fn require_active(env: &Env, kind: &RegistryKind, address: &Address) -> Result<(), FactoryError> {
-        if Self::lifecycle_of(env, kind, address).state != RegistryState::Active {
-            return Err(FactoryError::DeprecatedIntegration);
-        }
-        Ok(())
+        registry::require_active(env, kind, address)
     }
 
     /// Reject a transition to `Disabled` while liabilities remain (#1688).
@@ -1115,13 +1285,7 @@ impl FactoryContract {
         kind: &RegistryKind,
         address: &Address,
     ) -> Result<(), FactoryError> {
-        if FactoryStorage::live_use(env, kind, address) > 0 {
-            return Err(FactoryError::OutstandingLiabilities);
-        }
-        if Self::has_untracked_live_pools(env) {
-            return Err(FactoryError::OutstandingLiabilities);
-        }
-        Ok(())
+        registry::require_no_liabilities(env, kind, address)
     }
 
     /// Whether a live pool predates the registry's integration tracking
@@ -1165,9 +1329,7 @@ impl FactoryContract {
     }
 
     fn require_admin(env: &Env) -> Result<Address, FactoryError> {
-        let admin = FactoryStorage::load_admin(env)?;
-        admin.require_auth();
-        Ok(admin)
+        governance::require_admin(env)
     }
 
     pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), FactoryError> {

@@ -8,7 +8,7 @@ import {
   sorobanSimulationCoalescedWaitersTotal,
   sorobanSimulationHitsTotal,
   sorobanSimulationMissesTotal,
-} from "./metrics";
+} from "../metrics/domains/soroban.metrics";
 
 export type SimulationCacheKeyParts = {
   network: string;

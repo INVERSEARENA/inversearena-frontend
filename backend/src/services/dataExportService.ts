@@ -1,423 +1,406 @@
 /**
- * Data Export & Erasure Service (#1739)
+ * Data export and right-to-erasure (#1739, #1927).
  *
- * Provides self-service data export (JSON archive of all user-linked data)
- * and right-to-erasure workflow with:
- *   - A retention matrix distinguishing erasable data from records that must
- *     be retained (financial reconciliation, on-chain data).
- *   - Pseudonymization of retained rows (replace PII with an irreversible
- *     token) instead of deletion.
- *   - Session/push revocation as part of erasure.
- *   - Request audit trail and SLA tracking.
- *
- * Data sources:
- *   MongoDB  : User identity, alias history, watched arena ids, nonces,
- *              refresh tokens, transaction intents, audit logs
- *   Postgres : Notification preferences, notification deliveries,
- *              push subscriptions, elimination logs, transactions
- *   Redis    : Sessions (auth:jti:* and auth:wallet:*)
- *
- * On-chain data (arena participation, payouts, eliminations on the Soroban
- * contract) cannot be erased — they are public ledger entries. This service
- * documents that limitation and pseudonymizes the off-chain references so
- * a retained row can no longer be linked back to the requesting user.
+ * `userDataRegistry.ts` says which models hold personal data and what happens
+ * to each; this service applies it. On-chain data is a public ledger and
+ * cannot be erased.
  */
 
-import type { PrismaClient } from "@prisma/client";
-import { UserModel } from "../db/models/user.model";
-import { NonceModel } from "../db/models/nonce.model";
-import { RefreshTokenModel } from "../db/models/refreshToken.model";
-import { TransactionIntentModel } from "../db/models/transactionIntent.model";
-import { TransactionModel } from "../db/models/transaction.model";
-import { AuditLogModel } from "../db/models/auditLog.model";
-import { findPostgresUserId } from "./postgresUser";
+import { createHash, randomBytes } from "node:crypto";
+import { JackpotAwardStatus, Prisma, type PrismaClient } from "@prisma/client";
+import { model as mongoModel } from "mongoose";
+import "../repositories/mongoModels";
+import { TransactionModel } from "../repositories/mongoModels";
 import { sessionStore } from "../cache/sessionStore";
-import { apiError } from "../utils/apiError";
 import { logger } from "../utils/logger";
-import { createHash, randomBytes } from "crypto";
+import { findPostgresUserId } from "./postgresUser";
+import {
+  MONGO_USER_DATA,
+  POSTGRES_USER_DATA,
+  isUserData,
+  type Classification,
+  type UserDataSource,
+  type UserIds,
+} from "./userDataRegistry";
 
-// ── Types ─────────────────────────────────────────────────────────────────────
+export const EXPORT_FORMAT_VERSION = 2;
+const PAGE_SIZE = 500;
+const ERASURE_TIMEOUT_MS = 120_000;
+/** Payout states that can still move money. */
+const UNFINISHED_PAYOUT = ["built", "queued", "awaiting_signature", "submitted"];
 
-export type ErasureRequestStatus = "pending" | "in_progress" | "completed" | "blocked" | "cancelled";
+type Row = Record<string, unknown>;
 
-export type ErasureRequestReason = "user_request" | "regulatory";
+export type ExportLine =
+  | { type: "header"; version: number; userId: string; walletAddress: string; exportedAt: string }
+  | { type: "record"; section: string; data: Row }
+  | { type: "complete"; counts: Record<string, number> };
 
-export interface ErasureRequestView {
-  id: string;
-  userId: string;
-  walletAddress: string;
-  status: ErasureRequestStatus;
-  reason: ErasureRequestReason;
-  requestedAt: string;
-  completedAt: string | null;
-  /** Human-readable summary of what was deleted vs pseudonymized. */
-  summary: string | null;
-  /** If blocked, why (e.g. pending payouts). */
-  blockedReason: string | null;
-  createdAt: string;
-  updatedAt: string;
+/** A source could not be read, so the export is not complete. */
+export class DataExportError extends Error {
+  constructor(
+    readonly section: string,
+    override readonly cause: unknown,
+  ) {
+    super(`Data export failed while reading ${section}`);
+    this.name = "DataExportError";
+  }
 }
 
-export interface DataExportArchive {
-  userId: string;
-  walletAddress: string;
-  exportedAt: string;
-  data: {
-    identity: Record<string, unknown> | null;
-    aliases: unknown[];
-    watchedArenas: string[];
-    notificationPreferences: Record<string, unknown> | null;
-    notificationDeliveries: unknown[];
-    pushSubscriptions: unknown[];
-    eliminationLogs: unknown[];
-    transactions: unknown[];
-    transactionIntents: unknown[];
-    auditLogs: unknown[];
-    /** #1902: responsible-play settings and their spend ledger. */
-    playerLimits: unknown[];
-    playerSpendEntries: unknown[];
-    sessions: { note: string };
-    nonces: { note: string };
+export interface ErasureResult {
+  deleted: string[];
+  pseudonymized: string[];
+  revoked: string[];
+  blockers: string[];
+}
+
+/** The slice of a Prisma delegate used here, for models chosen at run time. */
+interface Delegate {
+  findMany(args: unknown): Promise<Row[]>;
+  updateMany(args: unknown): Promise<unknown>;
+  deleteMany(args: unknown): Promise<unknown>;
+}
+
+const sources = (registry: Readonly<Record<string, Classification>>): [string, UserDataSource][] =>
+  Object.entries(registry).filter((entry): entry is [string, UserDataSource] => isUserData(entry[1]));
+
+const delegate = (client: object, name: string): Delegate =>
+  (client as Record<string, Delegate>)[name.charAt(0).toLowerCase() + name.slice(1)]!;
+
+const prismaModel = (name: string) =>
+  Prisma.dmmf.datamodel.models.find((candidate) => candidate.name === name)!;
+
+/** Columns with a foreign key to `users`. They follow that row when it is pseudonymized. */
+export function userForeignKeys(name: string): string[] {
+  return prismaModel(name).fields.flatMap((field) =>
+    field.type === "User" ? [...(field.relationFromFields ?? [])] : [],
+  );
+}
+
+function ownedBy(name: string, linkedBy: readonly string[], ids: UserIds) {
+  const { fields } = prismaModel(name);
+  return {
+    OR: linkedBy.map((column) => ({
+      [column]: fields.find((field) => field.name === column)?.isList
+        ? { hasSome: [...ids] }
+        : { in: [...ids] },
+    })),
   };
 }
 
-// ── Retention Matrix ──────────────────────────────────────────────────────────
-
-/**
- * Categorizes each data category as erasable or retained (pseudonymized).
- * On-chain data is never erasable — it is public ledger.
- */
-export const RETENTION_MATRIX = {
-  erasable: [
-    "identity (display name, alias history)",
-    "watched arena ids",
-    "notification preferences (including the email address)",
-    "notification deliveries",
-    "push subscriptions",
-    "auth nonces",
-    "refresh tokens",
-    "sessions (Redis)",
-    "transaction intents (transient)",
-    "responsible-play limits and spend ledger (#1902)",
-  ],
-  retainedPseudonymized: [
-    "transactions (financial reconciliation — tx_hash, amount, type retained; user_id replaced with irreversible token)",
-    "elimination logs (game integrity — round_id, reason retained; user_id replaced with irreversible token)",
-    "audit logs (compliance — admin_id, action retained; actor.id pseudonymized if it matches the requesting user)",
-  ],
-  retainedHashed: [
-    "undeliverable email addresses (only a keyed hash is kept, so an address that bounced or complained is not mailed again)",
-  ],
-  notErasable: [
-    "on-chain arena participation (Soroban contract state)",
-    "on-chain payouts (ledger entries)",
-    "on-chain eliminations (contract events)",
-  ],
-} as const;
-
-// ── Pseudonymization ───────────────────────────────────────────────────────────
-
-/**
- * Generate an irreversible pseudonymous token to replace a user id in
- * retained rows. The token is deterministic (same userId always produces
- * the same token) so retained rows can still be correlated for audit
- * purposes without identifying the person.
- *
- * Uses HMAC-SHA256 with a per-request salt to ensure different erasure
- * requests produce different tokens for the same user (prevents cross-
- * request linkage). The salt is discarded — the token is irreversible.
- */
-export function pseudonymizeUserId(userId: string, salt?: string): string {
-  const s = salt ?? randomBytes(16).toString("hex");
-  const token = createHash("sha256")
-    .update(`${userId}:${s}`)
-    .digest("hex")
-    .slice(0, 32);
-  return `erased:${token}`;
+function without(row: Row, omit: readonly string[] = []): Row {
+  return Object.fromEntries(Object.entries(row).filter(([column]) => !omit.includes(column)));
 }
 
-// ── Service ───────────────────────────────────────────────────────────────────
+/** A round holds every player's choice; only the user's own may leave. */
+function ownChoices(row: Row, ids: UserIds): Row {
+  const choices = Array.isArray(row.playerChoices) ? (row.playerChoices as Row[]) : [];
+  return { ...row, playerChoices: choices.filter((choice) => ids.includes(String(choice?.userId))) };
+}
+
+/** An irreversible stand-in for a user. The salt is random and never stored. */
+export function pseudonym(userId: string, salt = randomBytes(16).toString("hex")): string {
+  return `erased:${createHash("sha256").update(`${userId}:${salt}`).digest("hex").slice(0, 32)}`;
+}
+
+/** One line of the archive. Prisma returns BigInt columns, which JSON cannot hold. */
+export const toNdjson = (line: ExportLine | { type: "error"; message: string }): string =>
+  `${JSON.stringify(line, (_key, value: unknown) =>
+    typeof value === "bigint" ? value.toString() : value,
+  )}\n`;
 
 export class DataExportService {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly pageSize = PAGE_SIZE,
+  ) {}
 
   /**
-   * Export all user-linked data as a JSON archive.
-   *
-   * This is the "right to data portability" endpoint: everything the backend
-   * stores about a user, assembled in one response. Sensitive fields
-   * (encrypted push keys) are included in their encrypted form with a note.
+   * Everything stored about a user, one line at a time. Throws
+   * `DataExportError` if a source cannot be read; only a full export ends with
+   * a `complete` line.
    */
-  async exportUserData(userId: string, walletAddress: string): Promise<DataExportArchive> {
-    // ── MongoDB data ──────────────────────────────────────────────────────────
-    const user = await UserModel.findById(userId).lean();
-    const transactionIntents = await TransactionIntentModel
-      .find({ ownerWallet: walletAddress })
-      .lean()
-      .catch(() => []);
-
-    const auditLogs = await AuditLogModel
-      .find({ $or: [{ adminId: userId }, { "actor.id": userId }] })
-      .sort({ createdAt: -1 })
-      .limit(100)
-      .lean()
-      .catch(() => []);
-
-    // ── Postgres data ─────────────────────────────────────────────────────────
-    // Notification data belongs to the Postgres user, not the Mongo one that
-    // `userId` names. It includes the email address (#1896).
-    const pgUserId = (await findPostgresUserId(this.prisma, walletAddress)) ?? userId;
-    const notificationPreference = await this.prisma.notificationPreference
-      .findUnique({
-        where: { userId: pgUserId },
-        // A token hash is a credential, not data about the user.
-        omit: { emailVerificationHash: true },
-      })
-      .catch(() => null);
-
-    const notificationDeliveries = await this.prisma.notificationDelivery
-      .findMany({ where: { userId: pgUserId }, orderBy: { createdAt: "desc" }, take: 100 })
-      .catch(() => []);
-
-    const pushSubscriptions = await this.prisma.pushSubscription
-      .findMany({ where: { userId: pgUserId }, orderBy: { createdAt: "desc" } })
-      .catch(() => []);
-
-    // #1902: player-configured limits, audit history and spending ledger.
-    const playerLimits = await this.prisma.playerLimits
-      .findMany({ where: { userId } })
-      .catch(() => []);
-    const playerSpendEntries = await this.prisma.playerSpendEntry
-      .findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 1000 })
-      .catch(() => []);
-
-    const eliminationLogs = await this.prisma.eliminationLog
-      .findMany({ where: { userId }, orderBy: { eliminatedAt: "desc" }, take: 200 })
-      .catch(() => []);
-
-    const transactions = await this.prisma.transaction
-      .findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 200 })
-      .catch(() => []);
-
-    return {
+  async *exportUserData(userId: string, walletAddress: string): AsyncGenerator<ExportLine> {
+    yield {
+      type: "header",
+      version: EXPORT_FORMAT_VERSION,
       userId,
       walletAddress,
       exportedAt: new Date().toISOString(),
-      data: {
-        identity: user
-          ? {
-              _id: String(user._id),
-              walletAddress: user.walletAddress,
-              displayName: user.displayName ?? null,
-              joinedAt: user.joinedAt?.toISOString?.() ?? null,
-              lastLoginAt: user.lastLoginAt?.toISOString?.() ?? null,
-            }
-          : null,
-        aliases: user?.aliasHistory ?? [],
-        watchedArenas: user?.watchedArenaIds ?? [],
-        notificationPreferences: notificationPreference
-          ? {
-              ...notificationPreference,
-              id: String(notificationPreference.id),
-            }
-          : null,
-        notificationDeliveries: notificationDeliveries.map((d) => ({
-          ...d,
-          id: String(d.id),
-        })),
-        pushSubscriptions: pushSubscriptions.map((s) => ({
-          id: String(s.id),
-          endpoint: s.endpoint,
-          // p256dh/auth are encrypted at rest; included as-is
-          p256dh: "[encrypted]",
-          auth: "[encrypted]",
-          userAgent: s.userAgent ?? null,
-          createdAt: s.createdAt.toISOString(),
-        })),
-        eliminationLogs: eliminationLogs.map((e) => ({
-          id: String(e.id),
-          roundId: e.roundId,
-          reason: e.reason,
-          eliminatedAt: e.eliminatedAt.toISOString(),
-        })),
-        transactions: transactions.map((t) => ({
-          id: String(t.id),
-          txHash: t.txHash,
-          amount: t.amount,
-          type: t.type,
-          status: t.status,
-          createdAt: t.createdAt.toISOString(),
-        })),
-        transactionIntents: transactionIntents.map((t) => ({
-          _id: String(t._id),
-          kind: t.kind,
-          status: t.status,
-          txHash: t.txHash ?? null,
-          createdAt: t.createdAt?.toISOString?.() ?? null,
-        })),
-        auditLogs: auditLogs.map((a) => ({
-          id: String(a._id),
-          action: a.action,
-          resourceType: a.resourceType,
-          status: a.status,
-          createdAt: a.createdAt?.toISOString?.() ?? null,
-        })),
-        playerLimits: playerLimits.map((limit) => ({
-          dailyLimitAtomic: limit.dailyLimitAtomic,
-          weeklyLimitAtomic: limit.weeklyLimitAtomic,
-          monthlyLimitAtomic: limit.monthlyLimitAtomic,
-          maxConcurrentArenas: limit.maxConcurrentArenas,
-          selfExclusionUntil: limit.selfExclusionUntil?.toISOString() ?? null,
-          sessionReminderMinutes: limit.sessionReminderMinutes,
-          pendingIncreases: limit.pendingIncreases,
-        })),
-        playerSpendEntries: playerSpendEntries.map((entry) => ({
-          arenaId: entry.arenaId,
-          asset: entry.asset,
-          amountAtomic: entry.amountAtomic.toString(),
-          createdAt: entry.createdAt.toISOString(),
-        })),
-        sessions: {
-          note: "Active sessions are stored in Redis (auth:jti:*). Use the erasure endpoint to revoke them.",
-        },
-        nonces: {
-          note: "Auth nonces are ephemeral (TTL-indexed in MongoDB) and expire automatically.",
-        },
-      },
     };
-  }
 
-  /**
-   * Check whether a user has blocking conditions that prevent erasure:
-   * pending payouts, unresolved transactions, or outstanding claims.
-   */
-  async checkErasureBlockers(userId: string): Promise<string[]> {
-    const blockers: string[] = [];
+    const ids = await this.idsOf(userId, walletAddress).catch((cause: unknown) => {
+      throw new DataExportError("postgres.User", cause);
+    });
+    const sections: [string, AsyncIterable<Row>][] = [
+      ...sources(MONGO_USER_DATA).map(([name, source]): [string, AsyncIterable<Row>] => [
+        `mongo.${name}`,
+        this.mongoRows(name, source, ids),
+      ]),
+      ...sources(POSTGRES_USER_DATA).map(([name, source]): [string, AsyncIterable<Row>] => [
+        `postgres.${name}`,
+        this.postgresRows(name, source, ids),
+      ]),
+      ["archive.transactions", this.archivedRows("transactions", ids)],
+      ["archive.elimination_logs", this.archivedRows("elimination_logs", ids)],
+    ];
 
-    // Pending payouts (transactions in PENDING status)
-    const pendingTransactions = await this.prisma.transaction
-      .count({ where: { userId, status: "PENDING" } })
-      .catch(() => 0);
-    if (pendingTransactions > 0) {
-      blockers.push(`${pendingTransactions} pending payout(s) must be resolved first`);
-    }
-
-    // Check Mongo for any submitted/queued transactions for this wallet
-    const pendingPayouts = await TransactionModel
-      .countDocuments({
-        destinationAccount: { $ne: null },
-        status: { $in: ["queued", "awaiting_signature", "submitted"] },
-      })
-      .catch(() => 0);
-    if (pendingPayouts > 0) {
-      blockers.push(`${pendingPayouts} submitted payout(s) awaiting confirmation`);
-    }
-
-    return blockers;
-  }
-
-  /**
-   * Execute the erasure: delete erasable data, pseudonymize retained rows,
-   * revoke sessions and push subscriptions.
-   *
-   * This is the "right to erasure" endpoint. On-chain data is not touched.
-   */
-  async executeErasure(userId: string, walletAddress: string): Promise<{
-    deleted: string[];
-    pseudonymized: string[];
-    revoked: string[];
-    blockers: string[];
-  }> {
-    // ── Check blockers ──────────────────────────────────────────────────────────
-    const blockers = await this.checkErasureBlockers(userId);
-    if (blockers.length > 0) {
-      return {
-        deleted: [],
-        pseudonymized: [],
-        revoked: [],
-        blockers,
-      };
-    }
-
-    const deleted: string[] = [];
-    const pseudonymized: string[] = [];
-    const revoked: string[] = [];
-    const salt = randomBytes(16).toString("hex");
-    const pseudId = pseudonymizeUserId(userId, salt);
-
-    // ── Erasable: MongoDB ──────────────────────────────────────────────────────
-    // Delete the user identity document
-    await UserModel.findByIdAndDelete(userId).catch(() => {});
-    deleted.push("user identity (MongoDB)");
-
-    // Delete nonces (ephemeral, but explicit)
-    await NonceModel.deleteMany({ walletAddress }).catch(() => {});
-    deleted.push("auth nonces");
-
-    // Delete refresh tokens (revoke all sessions)
-    await RefreshTokenModel.updateMany(
-      { userId, revoked: false },
-      { revoked: true },
-    ).catch(() => {});
-    revoked.push("refresh tokens");
-
-    // Revoke all Redis sessions
-    try {
-      await sessionStore.removeAllSessions(walletAddress);
-      revoked.push("Redis sessions");
-    } catch (err) {
-      logger.warn({ err }, "erasure_session_revoke_failed");
-    }
-
-    // Delete transaction intents (transient)
-    await TransactionIntentModel.deleteMany({ ownerWallet: walletAddress }).catch(() => {});
-    deleted.push("transaction intents");
-
-    // ── Erasable: Postgres ───────────────────────────────────────────────────────
-    // These belong to the Postgres user. They hold the email address (#1896),
-    // so only report what was really deleted.
-    const pgUserId = (await findPostgresUserId(this.prisma, walletAddress).catch(() => null)) ?? userId;
-    const where = { userId: pgUserId };
-    const erase = async (label: string, run: () => Promise<unknown>): Promise<void> => {
+    const counts: Record<string, number> = {};
+    for (const [section, rows] of sections) {
+      counts[section] = 0;
+      const iterator = rows[Symbol.asyncIterator]();
       try {
-        await run();
-        deleted.push(label);
-      } catch (err) {
-        logger.error({ err, label }, "erasure_step_failed");
+        for (;;) {
+          const next = await iterator.next().catch((cause: unknown) => {
+            throw new DataExportError(section, cause);
+          });
+          if (next.done) break;
+          counts[section] += 1;
+          yield { type: "record", section, data: next.value };
+        }
+      } finally {
+        await iterator.return?.();
       }
+    }
+    yield { type: "complete", counts };
+  }
+
+  /** Reasons the user cannot be erased yet: money still owed to them or moving. */
+  async checkErasureBlockers(userId: string, walletAddress: string): Promise<string[]> {
+    const ids = await this.idsOf(userId, walletAddress);
+    const owner = { in: [...ids] };
+    const [pending, awards, rewards, payouts] = await Promise.all([
+      this.prisma.transaction.count({ where: { userId: owner, status: "PENDING" } }),
+      this.prisma.jackpotAward.count({ where: { winnerId: owner, status: { not: JackpotAwardStatus.paid } } }),
+      this.prisma.referralReward.count({
+        where: {
+          referralCode: { referrerId: owner },
+          state: { in: ["qualified", "submitted", "failed"] },
+        },
+      }),
+      TransactionModel.countDocuments({
+        destinationAccount: walletAddress,
+        status: { $in: UNFINISHED_PAYOUT },
+      }),
+    ]);
+    const reasons: [number, string][] = [
+      [pending, "pending payout(s) must be resolved first"],
+      [awards, "unpaid jackpot award(s) must be resolved first"],
+      [rewards, "unpaid referral reward(s) must be resolved first"],
+      [payouts, "submitted payout(s) awaiting confirmation"],
+    ];
+    return reasons.filter(([count]) => count > 0).map(([count, reason]) => `${count} ${reason}`);
+  }
+
+  /**
+   * Apply the registry. Throws if any step fails. Every step can be repeated,
+   * and sessions end last, so the user can retry.
+   */
+  async executeErasure(userId: string, walletAddress: string): Promise<ErasureResult> {
+    const blockers = await this.checkErasureBlockers(userId, walletAddress);
+    const result: ErasureResult = { deleted: [], pseudonymized: [], revoked: [], blockers };
+    if (blockers.length > 0) return result;
+
+    const ids = await this.idsOf(userId, walletAddress);
+    const token = pseudonym(userId);
+    const report = (store: string, name: string, source: UserDataSource) => {
+      if (source.erase === "delete") result.deleted.push(`${store} ${name}`);
+      if (source.erase === "pseudonymize") result.pseudonymized.push(`${store} ${name}`);
     };
-    await erase("notification preferences and email address", () =>
-      this.prisma.notificationPreference.deleteMany({ where }),
-    );
-    await erase("notification deliveries", () =>
-      this.prisma.notificationDelivery.deleteMany({ where }),
-    );
-    await erase("push subscriptions", () => this.prisma.pushSubscription.deleteMany({ where }));
 
-    // ── Retained & Pseudonymized: Postgres ─────────────────────────────────────
-    // Transactions — retain for financial reconciliation, pseudonymize user_id
-    await this.prisma.transaction
-      .updateMany({
-        where: { userId },
-        data: { userId: pseudId },
-      })
-      .catch(() => {});
-    pseudonymized.push("transactions (user_id → pseudonymous token)");
+    await this.prisma.$transaction(
+      async (tx) => {
+        await this.releaseClans(tx, ids);
+        await this.closeReferrals(tx, ids);
+        await this.forgetArenaCreator(tx, ids, token);
+        for (const [name, source] of sources(POSTGRES_USER_DATA)) {
+          if (name !== "User") await this.erasePostgres(tx, name, source, ids, token);
+        }
+        await tx.user.updateMany({ where: { walletAddress }, data: { walletAddress: token } });
+      },
+      { timeout: ERASURE_TIMEOUT_MS, maxWait: 10_000 },
+    );
+    for (const [name, source] of sources(POSTGRES_USER_DATA)) report("postgres", name, source);
 
-    // Elimination logs — retain for game integrity, pseudonymize user_id
-    await this.prisma.eliminationLog
-      .updateMany({
-        where: { userId },
-        data: { userId: pseudId },
-      })
-      .catch(() => {});
-    pseudonymized.push("elimination logs (user_id → pseudonymous token)");
+    for (const [name, source] of sources(MONGO_USER_DATA)) {
+      await this.eraseMongo(name, source, ids, token);
+      report("mongo", name, source);
+    }
+
+    await sessionStore.removeAllSessions(walletAddress);
+    result.revoked.push("sessions");
 
     logger.info(
-      { userId: pseudId, deleted: deleted.length, pseudonymized: pseudonymized.length, revoked: revoked.length },
+      { userId: token, deleted: result.deleted.length, pseudonymized: result.pseudonymized.length },
       "erasure_completed",
     );
+    return result;
+  }
 
-    return { deleted, pseudonymized, revoked, blockers };
+  private async idsOf(userId: string, walletAddress: string): Promise<UserIds> {
+    const postgresId = await findPostgresUserId(this.prisma, walletAddress);
+    return [...new Set([userId, walletAddress, ...(postgresId ? [postgresId] : [])])];
+  }
+
+  // ── Reading ────────────────────────────────────────────────────────────────
+
+  private async *postgresRows(name: string, source: UserDataSource, ids: UserIds): AsyncGenerator<Row> {
+    const key = name === "FeeSponsorshipAudit" ? "tokenId" : "id";
+    const owned = ownedBy(name, source.linkedBy, ids);
+    let after: unknown;
+    for (;;) {
+      const page = await delegate(this.prisma, name).findMany({
+        where: after === undefined ? owned : { AND: [owned, { [key]: { gt: after } }] },
+        orderBy: { [key]: "asc" },
+        take: this.pageSize,
+      });
+      for (const row of page) {
+        yield without(name === "Round" ? ownChoices(row, ids) : row, source.omit);
+      }
+      if (page.length < this.pageSize) return;
+      after = page[page.length - 1]![key];
+    }
+  }
+
+  private async *mongoRows(name: string, source: UserDataSource, ids: UserIds): AsyncGenerator<Row> {
+    const cursor = mongoModel(name)
+      .find(this.mongoFilter(source, ids))
+      .select((source.omit ?? []).map((column) => `-${column}`).join(" "))
+      .lean()
+      .cursor({ batchSize: this.pageSize });
+    for await (const row of cursor) yield row as Row;
+  }
+
+  /**
+   * Rows in partitions the retention worker moved to cold storage. The columns
+   * are those of the live table, which the Prisma client cannot query there.
+   */
+  private async *archivedRows(
+    table: "transactions" | "elimination_logs",
+    ids: UserIds,
+  ): AsyncGenerator<Row> {
+    const partitions = await this.prisma.$queryRaw<{ name: string }[]>`
+      SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'archive' AND c.relkind = 'r' AND c.relname LIKE ${`${table}_p%`}
+      ORDER BY c.relname`;
+    for (const { name } of partitions) {
+      if (!/^[a-z_]+_p\d{4}_\d{2}$/.test(name)) continue;
+      // The name comes from the system catalog and matches the pattern above.
+      const relation = Prisma.raw(`"archive"."${name}"`);
+      let after = "";
+      for (;;) {
+        const page = await this.prisma.$queryRaw<Row[]>`
+          SELECT * FROM ${relation}
+          WHERE user_id IN (${Prisma.join([...ids])}) AND id > ${after}
+          ORDER BY id LIMIT ${this.pageSize}`;
+        yield* page;
+        if (page.length < this.pageSize) break;
+        after = String(page[page.length - 1]!.id);
+      }
+    }
+  }
+
+  // ── Erasing ────────────────────────────────────────────────────────────────
+
+  private async erasePostgres(
+    tx: Prisma.TransactionClient,
+    name: string,
+    source: UserDataSource,
+    ids: UserIds,
+    token: string,
+  ): Promise<void> {
+    if (source.erase === "retain") return;
+    const table = delegate(tx, name);
+    if (source.erase === "delete") {
+      await table.deleteMany({ where: ownedBy(name, source.linkedBy, ids) });
+      return;
+    }
+    if (source.scrub) {
+      await table.updateMany({ where: ownedBy(name, source.linkedBy, ids), data: source.scrub });
+    }
+    const keys = userForeignKeys(name);
+    for (const column of source.linkedBy.filter((candidate) => !keys.includes(candidate))) {
+      await table.updateMany({ where: ownedBy(name, [column], ids), data: { [column]: token } });
+    }
+  }
+
+  private async eraseMongo(
+    name: string,
+    source: UserDataSource,
+    ids: UserIds,
+    token: string,
+  ): Promise<void> {
+    if (source.erase === "retain") return;
+    const collection = mongoModel(name);
+    if (source.erase === "delete") {
+      await collection.deleteMany(this.mongoFilter(source, ids));
+      return;
+    }
+    if (source.scrub) {
+      await collection.updateMany(this.mongoFilter(source, ids), { $set: source.scrub });
+    }
+    for (const column of source.linkedBy) {
+      await collection.updateMany({ [column]: { $in: [...ids] } }, { $set: { [column]: token } });
+    }
+  }
+
+  private mongoFilter(source: UserDataSource, ids: UserIds): Record<string, unknown> {
+    return {
+      $or: source.linkedBy.map((column) => ({
+        // Only a Mongo id can be cast to an ObjectId.
+        [column]: { $in: column === "_id" ? ids.filter((id) => /^[0-9a-f]{24}$/.test(id)) : [...ids] },
+      })),
+    };
+  }
+
+  /** Hand an owned clan to its longest-standing other member, or delete it. */
+  private async releaseClans(tx: Prisma.TransactionClient, ids: UserIds): Promise<void> {
+    const memberships = await tx.clanMember.findMany({ where: { userId: { in: [...ids] } } });
+    for (const { clanId, role } of memberships) {
+      const heir =
+        role === "owner"
+          ? await tx.clanMember.findFirst({
+              where: { clanId, userId: { notIn: [...ids] } },
+              orderBy: [{ joinedAt: "asc" }, { id: "asc" }],
+              include: { user: { select: { walletAddress: true } } },
+            })
+          : null;
+      if (role === "owner" && !heir) {
+        await tx.clan.delete({ where: { id: clanId } });
+        continue;
+      }
+      if (heir) await tx.clanMember.update({ where: { id: heir.id }, data: { role: "owner" } });
+      await tx.clan.update({
+        where: { id: clanId },
+        data: {
+          memberCount: { decrement: 1 },
+          ...(heir && { ownerAddress: heir.user.walletAddress }),
+        },
+      });
+    }
+  }
+
+  /** Stop the user's codes, and revoke rewards that have not been earned yet. */
+  private async closeReferrals(tx: Prisma.TransactionClient, ids: UserIds): Promise<void> {
+    const owner = { in: [...ids] };
+    await tx.referralCode.updateMany({
+      where: { referrerId: owner },
+      data: { attributionWindowExpiresAt: new Date() },
+    });
+    await tx.referralReward.updateMany({
+      where: { state: "pending", OR: [{ refereeId: owner }, { referralCode: { referrerId: owner } }] },
+      data: { state: "revoked", revokeReason: "account_erased" },
+    });
+  }
+
+  /** The creator's wallet is also kept inside the arena's metadata. */
+  private async forgetArenaCreator(
+    tx: Prisma.TransactionClient,
+    ids: UserIds,
+    token: string,
+  ): Promise<void> {
+    await tx.$executeRaw`
+      UPDATE arenas SET metadata = jsonb_set(metadata::jsonb, '{createdBy}', to_jsonb(${token}::text))
+      WHERE created_by IN (${Prisma.join([...ids])}) AND metadata->>'createdBy' IS NOT NULL`;
   }
 }

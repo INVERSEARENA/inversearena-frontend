@@ -7,7 +7,10 @@ type ArenaStreamEventType =
   | "delta"
   | "round_resolved"
   | "player_eliminated"
-  | "game_finished";
+  | "game_finished"
+  | "chat.message"
+  | "chat.removed"
+  | "chat.settings";
 
 export interface ArenaStreamEvent<TPayload = Record<string, unknown>> {
   type: ArenaStreamEventType;
@@ -93,6 +96,9 @@ function isValidArenaStreamEvent(data: unknown): data is ArenaStreamEvent {
     "round_resolved",
     "player_eliminated",
     "game_finished",
+    "chat.message",
+    "chat.removed",
+    "chat.settings",
   ];
   if (!validTypes.includes(obj.type as ArenaStreamEventType)) {
     return false;
@@ -105,13 +111,17 @@ function isValidArenaStreamEvent(data: unknown): data is ArenaStreamEvent {
 
   // Optional semantic-version fields (#1500) — validated when present so a
   // malformed version can never crash the ordering logic below.
-  if (obj.version !== undefined && (!Number.isSafeInteger(obj.version) || (obj.version as number) < 0)) {
+  if (
+    obj.version !== undefined &&
+    (!Number.isSafeInteger(obj.version) || (obj.version as number) < 0)
+  ) {
     return false;
   }
   if (
     obj.previousVersion !== undefined &&
     obj.previousVersion !== null &&
-    (!Number.isSafeInteger(obj.previousVersion) || (obj.previousVersion as number) < 0)
+    (!Number.isSafeInteger(obj.previousVersion) ||
+      (obj.previousVersion as number) < 0)
   ) {
     return false;
   }
@@ -253,7 +263,10 @@ export function useArenaStream(arenaId: string): UseArenaStreamReturn {
       // #1500 — a different instanceId means the server restarted: sequences
       // and semantic versions reset with it, so adopt the new epoch instead
       // of treating the fresh stream as a duplicate or a gap.
-      if (parsed.instanceId !== undefined && parsed.instanceId !== instanceIdRef.current) {
+      if (
+        parsed.instanceId !== undefined &&
+        parsed.instanceId !== instanceIdRef.current
+      ) {
         instanceIdRef.current = parsed.instanceId;
         cursorRef.current = 0;
         appliedVersionRef.current = null;
@@ -261,7 +274,11 @@ export function useArenaStream(arenaId: string): UseArenaStreamReturn {
       }
 
       // Reject duplicates and out-of-order frames by sequence.
-      if (!Number.isSafeInteger(parsed.sequence) || parsed.sequence <= cursorRef.current) return;
+      if (
+        !Number.isSafeInteger(parsed.sequence) ||
+        parsed.sequence <= cursorRef.current
+      )
+        return;
 
       // #1500 — reject duplicate/out-of-order snapshots by semantic version
       // and recover via a full-snapshot request when a gap is detected.
@@ -269,7 +286,10 @@ export function useArenaStream(arenaId: string): UseArenaStreamReturn {
         if (awaitingResyncRef.current) {
           // The resync snapshot is authoritative regardless of linkage.
           awaitingResyncRef.current = false;
-          appliedVersionRef.current = Math.max(appliedVersionRef.current ?? 0, parsed.version);
+          appliedVersionRef.current = Math.max(
+            appliedVersionRef.current ?? 0,
+            parsed.version,
+          );
         } else if (appliedVersionRef.current === null) {
           appliedVersionRef.current = parsed.version;
         } else {
@@ -292,7 +312,9 @@ export function useArenaStream(arenaId: string): UseArenaStreamReturn {
         setLatestEvent(parsed);
 
         if (parsed.type === "delta") {
-          const patch = (parsed.payload as { patch?: { replace?: Record<string, unknown> } }).patch;
+          const patch = (
+            parsed.payload as { patch?: { replace?: Record<string, unknown> } }
+          ).patch;
           const replace = patch?.replace;
           if (!replace || typeof parsed.version !== "number") {
             requestFullSnapshot();
@@ -408,10 +430,13 @@ export function useArenaStream(arenaId: string): UseArenaStreamReturn {
 
       try {
         const params = new URLSearchParams();
-        if (cursorRef.current > 0) params.set("cursor", String(cursorRef.current));
+        if (cursorRef.current > 0)
+          params.set("cursor", String(cursorRef.current));
         if (awaitingResyncRef.current) params.set("resync", "1");
         const query = params.toString();
-        const source = new EventSource(`/api/arenas/${arenaId}/stream${query ? `?${query}` : ""}`);
+        const source = new EventSource(
+          `/api/arenas/${arenaId}/stream${query ? `?${query}` : ""}`,
+        );
         sourceRef.current = source;
 
         source.onopen = () => {
@@ -428,6 +453,9 @@ export function useArenaStream(arenaId: string): UseArenaStreamReturn {
         );
         source.addEventListener("round_resolved", handleEvent as EventListener);
         source.addEventListener("game_finished", handleEvent as EventListener);
+        source.addEventListener("chat.message", handleEvent as EventListener);
+        source.addEventListener("chat.removed", handleEvent as EventListener);
+        source.addEventListener("chat.settings", handleEvent as EventListener);
 
         source.onerror = () => {
           scheduleReconnect();

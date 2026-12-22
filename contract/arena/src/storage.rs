@@ -105,6 +105,8 @@ pub(crate) enum DataKey {
     ExtraLifeEnabled,
     /// Whether this player has already used the arena's one-time extra life.
     ExtraLifeUsed(Address),
+    /// The only addresses that may join (#1925). Absent means anyone may.
+    AllowedPlayers,
 }
 
 pub struct ArenaRepository<'a> {
@@ -1173,6 +1175,18 @@ impl ArenaStorage {
         Self::extend_persistent_ttl(env, &DataKey::StartDeadline);
     }
 
+    pub fn save_allowed_players(env: &Env, players: &Vec<Address>) {
+        env.storage()
+            .persistent()
+            .set(&DataKey::AllowedPlayers, players);
+        Self::extend_persistent_ttl(env, &DataKey::AllowedPlayers);
+    }
+
+    pub fn load_allowed_players(env: &Env) -> Option<Vec<Address>> {
+        Self::extend_persistent_ttl_if_exists(env, &DataKey::AllowedPlayers);
+        env.storage().persistent().get(&DataKey::AllowedPlayers)
+    }
+
     pub fn load_start_deadline(env: &Env) -> u64 {
         Self::extend_persistent_ttl_if_exists(env, &DataKey::StartDeadline);
         env.storage()
@@ -1331,15 +1345,15 @@ impl ArenaStorage {
     }
 
     pub fn save_round_schedule(env: &Env, schedule: &RoundSchedule) {
-        Self::extend_persistent_ttl(env, &DataKey::RoundSchedule);
         env.storage()
             .persistent()
             .set(&DataKey::RoundSchedule, schedule);
+        Self::extend_persistent_ttl(env, &DataKey::RoundSchedule);
     }
 
     pub fn load_round_schedule(env: &Env) -> Option<RoundSchedule> {
-        Self::extend_persistent_ttl(env, &DataKey::RoundSchedule);
         if let Some(schedule) = env.storage().persistent().get(&DataKey::RoundSchedule) {
+            Self::extend_persistent_ttl(env, &DataKey::RoundSchedule);
             return Some(schedule);
         }
         // Migration: derive from legacy fields on read (#1836)
@@ -1571,6 +1585,13 @@ impl ArenaStorage {
         let key = DataKey::RefundClaimed(player.clone());
         env.storage().persistent().set(&key, &true);
         Self::extend_persistent_ttl(env, &key);
+    }
+
+    /// Undo `set_refund_claimed` when the transfer it guarded did not happen.
+    pub fn clear_refund_claimed(env: &Env, player: &Address) {
+        env.storage()
+            .persistent()
+            .remove(&DataKey::RefundClaimed(player.clone()));
     }
 
     /// Record the payer who funded a sponsored entry (#1715).

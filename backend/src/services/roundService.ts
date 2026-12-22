@@ -4,6 +4,7 @@ import { StellarRpcGateway } from "../../../frontend/src/shared/lib/stellar/stel
 import { setSorobanSpanLedger, withSorobanRpcSpan } from "../utils/sorobanTracing";
 
 import { RoundRepository } from '../repositories/roundRepository';
+import { RoundYieldMaterializer } from './arenaYieldService';
 import {
   IdempotentCommandRepository,
   type IdempotentCommandAction,
@@ -28,13 +29,7 @@ import {
   lifecycleCommandDurationSeconds,
 } from '../utils/metrics';
 import { invalidateArenaStats, invalidateRound } from '../cache/cacheService';
-import {
-  getOnChainActivePlayerIds,
-  getOnChainWinner,
-  getOnChainRoundResult,
-  getArenaOracleContract,
-  getOracleReading,
-} from './onChainReader';
+import { getChainReaders, type ChainReaders } from './chain';
 import { NotificationPreferencesService } from './notificationPreferencesService';
 import { PushService } from './pushService';
 import { getEmailRuntime } from './email/emailRuntime';
@@ -88,8 +83,10 @@ export class NoOpOnChainReader implements OnChainReader {
 
 /** Production implementation backed by the Soroban simulation helpers. */
 export class SorobanOnChainReader implements OnChainReader {
+  constructor(private readonly chain: Pick<ChainReaders, 'arena' | 'oracle'> = getChainReaders()) {}
+
   async getRoundState(contractId: string, round: number): Promise<OnChainRoundState> {
-    const result = await getOnChainRoundResult(contractId, round);
+    const result = await this.chain.arena.getRoundResult(contractId, round);
     if (!result) return { roundId: String(round), oracleYield: 0n, isFinalized: false };
     return {
       roundId: String(round),
@@ -100,16 +97,16 @@ export class SorobanOnChainReader implements OnChainReader {
     };
   }
   async getActivePlayers(contractId: string): Promise<string[]> {
-    return getOnChainActivePlayerIds(contractId);
+    return this.chain.arena.getActivePlayerIds(contractId);
   }
   async getWinner(contractId: string): Promise<string | null> {
-    return getOnChainWinner(contractId);
+    return this.chain.arena.getWinner(contractId);
   }
   async getOracleContract(arenaContractId: string): Promise<string> {
-    return getArenaOracleContract(arenaContractId);
+    return this.chain.arena.getOracleContract(arenaContractId);
   }
   async getOracleReading(oracleContractId: string): Promise<OracleReading | null> {
-    return getOracleReading(oracleContractId);
+    return this.chain.oracle.getOracleReading(oracleContractId);
   }
 }
 
@@ -489,6 +486,13 @@ export class RoundService {
         result,
         metadata
       );
+
+      // #1978: keep the materialized yield series in step with this round.
+      // Best-effort like the cache work below; the backfill script rebuilds
+      // an arena if this ever fails.
+      await new RoundYieldMaterializer(this.prisma)
+        .materializeFrom(round.arenaId, round.roundNumber)
+        .catch((err) => logger.warn({ arenaId: round.arenaId, err }, 'Round yield materialization failed'));
 
       arenaStateTransitionsTotal.inc({
         from_state: round.state,

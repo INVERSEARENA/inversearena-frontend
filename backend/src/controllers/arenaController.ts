@@ -18,12 +18,12 @@ import type { ParticipantEligibilityService } from "../services/participantEligi
 import type { ActiveStakeLimitsService } from "../services/activeStakeLimitsService";
 import { ActiveStakeLimitError } from "../services/activeStakeLimitsService";
 import type { ArenaHealthService } from "../services/arenaHealthService";
-import type { DisputeEvidenceService } from "../services/disputeEvidenceService";
+import type { DisputeEvidenceService } from "../proof/disputeEvidenceService";
 import {
   EvidenceArenaNotFoundError,
   EvidenceRoundNotFoundError,
   EvidenceNotParticipantError,
-} from "../services/disputeEvidenceService";
+} from "../proof/disputeEvidenceService";
 import type { RematchService } from "../services/rematchService";
 import {
   RematchArenaNotFoundError,
@@ -133,7 +133,7 @@ export class ArenaController {
     const id = req.params.id!;
     const limit = req.query.limit ? Number(req.query.limit) : 500;
     const cursor = typeof req.query.cursor === "string" ? req.query.cursor : undefined;
-    const result = await this.arenaYieldService.getYieldHistory(id, limit, cursor);
+    const result = await this.arenaYieldService.getYieldSeries(String(id), { limit, cursor });
     res.json(result);
   }
 

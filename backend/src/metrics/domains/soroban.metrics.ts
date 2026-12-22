@@ -180,3 +180,13 @@ export const sorobanRpcFailoversTotal = createCounter(
   },
   { domain: "soroban" },
 );
+
+/** Outcome of every on-chain view read, per contract function (#1519, #1930). */
+export const onChainReadOutcomesTotal = createCounter(
+  {
+    name: "inversearena_onchain_read_outcomes_total",
+    help: "Total on-chain view reads by contract function, outcome and retryability",
+    labelNames: ["function", "outcome", "retryable"],
+  },
+  { domain: "soroban" },
+);

@@ -14,12 +14,13 @@ import { Schema, model, type Document } from "mongoose";
 export interface ErasureRequestDocument extends Document {
   userId: string;
   walletAddress: string;
-  status: "pending" | "in_progress" | "completed" | "blocked" | "cancelled";
+  status: "pending" | "in_progress" | "completed" | "blocked" | "failed" | "cancelled";
   reason: "user_request" | "regulatory";
   requestedAt: Date;
   completedAt: Date | null;
   summary: string | null;
   blockedReason: string | null;
+  createdAt: Date;
 }
 
 const ErasureRequestSchema = new Schema<ErasureRequestDocument>(
@@ -28,7 +29,7 @@ const ErasureRequestSchema = new Schema<ErasureRequestDocument>(
     walletAddress: { type: String, required: true, index: true },
     status: {
       type: String,
-      enum: ["pending", "in_progress", "completed", "blocked", "cancelled"],
+      enum: ["pending", "in_progress", "completed", "blocked", "failed", "cancelled"],
       required: true,
       default: "pending",
     },

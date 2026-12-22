@@ -1,5 +1,7 @@
 import { Schema, model, type Document } from "mongoose";
+import { env } from "../../config/env";
 import type { PaymentStatus, TransactionRecord } from "../../types/payment";
+import { env } from "../../config/env";
 
 export interface TransactionDocument extends Omit<TransactionRecord, "id"> {
   _id: string;
@@ -8,7 +10,7 @@ export interface TransactionDocument extends Omit<TransactionRecord, "id"> {
 const TransactionSchema = new Schema<TransactionDocument>(
   {
     _id: { type: String, required: true },
-    network: { type: String, required: true, default: process.env.STELLAR_NETWORK_PASSPHRASE || "Test SDF Network ; September 2015", index: true },
+    network: { type: String, required: true, default: env.STELLAR_NETWORK_PASSPHRASE || "Test SDF Network ; September 2015", index: true },
     // Unique: one on-chain payout per payout id. Without this a retry that
     // generated a fresh idempotencyKey passed the de-dup check and produced a
     // second, independently-submittable transaction for the same prize (#1353).

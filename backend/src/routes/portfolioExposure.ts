@@ -6,13 +6,12 @@
 
 import { Router } from "express";
 import { asyncHandler } from "../middleware/validate";
-import { prisma } from "../db/prisma";
 import { PortfolioExposureService } from "../services/portfolioExposureService";
 import { apiError } from "../utils/apiError";
 
 export function createPortfolioExposureRouter(authMiddleware: any): Router {
   const router = Router();
-  const exposureService = new PortfolioExposureService(prisma);
+  const exposureService = new PortfolioExposureService();
 
   /**
    * GET /api/users/me/portfolio
@@ -51,24 +50,7 @@ export function createPortfolioExposureRouter(authMiddleware: any): Router {
         throw apiError(400, "INVALID_FORMAT", "Format must be 'json' or 'csv'");
       }
 
-      const user = await prisma.user.findUnique({
-        where: { id: userId },
-        include: {
-          eliminationLogs: {
-            include: {
-              round: {
-                include: {
-                  arena: true,
-                },
-              },
-            },
-            orderBy: { eliminatedAt: "desc" },
-          },
-          transactions: {
-            orderBy: { createdAt: "desc" },
-          },
-        },
-      });
+      const user = await exposureService.findActivity(userId);
 
       if (!user) {
         throw apiError(404, "USER_NOT_FOUND", "User not found");

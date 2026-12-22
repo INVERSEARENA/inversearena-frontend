@@ -14,16 +14,34 @@ use soroban_sdk::{
 };
 
 const STUCK: soroban_sdk::Symbol = symbol_short!("STUCK");
+const TOKEN: soroban_sdk::Symbol = symbol_short!("TOKEN");
 
 /// Vault stub whose `withdraw_all` can be toggled to refuse. While stuck it
 /// panics, which `try_withdraw_all` reports as a failed call.
 #[contract]
 struct StuckVault;
 
+/// The smallest factory `force_cancel_arena` and `refund_batch` can resolve a
+/// protocol admin from.
+#[contract]
+pub struct StubFactory;
+
+#[contractimpl]
+impl StubFactory {
+    pub fn admin(env: Env) -> Address {
+        env.current_contract_address()
+    }
+}
+
 #[contractimpl]
 impl StuckVault {
     pub fn set_stuck(env: Env, stuck: bool) {
         env.storage().instance().set(&STUCK, &stuck);
+    }
+
+    /// Make `withdraw_all` pay out this vault's balance of `token`.
+    pub fn set_token(env: Env, token: Address) {
+        env.storage().instance().set(&TOKEN, &token);
     }
 
     pub fn deposit(_env: Env, _from: Address, _amount: i128) {}
@@ -37,9 +55,14 @@ impl StuckVault {
         amount
     }
 
-    pub fn withdraw_all(env: Env, _user: Address) -> i128 {
+    pub fn withdraw_all(env: Env, user: Address) -> i128 {
         if env.storage().instance().get(&STUCK).unwrap_or(false) {
             panic!("vault refuses withdrawal");
+        }
+        if let Some(token) = env.storage().instance().get::<_, Address>(&TOKEN) {
+            let token = soroban_sdk::token::TokenClient::new(&env, &token);
+            let vault = env.current_contract_address();
+            token.transfer(&vault, &user, &token.balance(&vault));
         }
         100
     }
@@ -91,7 +114,7 @@ fn active_arena() -> Harness {
         &vault_id,
         &100,
         &oracle_id,
-        &Address::generate(&env),
+        &env.register(StubFactory, ()),
         &1,
         &2,
         &10,
@@ -148,7 +171,8 @@ fn finished_arena() -> FinishedHarness {
 
     let arena_id = env.register(ArenaContract, ());
     let arena = ArenaContractClient::new(&env, &arena_id);
-    mint.mint(&arena_id, &200);
+    mint.mint(&vault_id, &200);
+    vault.set_token(&token_id);
     env.as_contract(&arena_id, || {
         ArenaStorage::save_config(
             &env,
@@ -346,7 +370,7 @@ fn claim_rejects_wrong_winner_and_non_finished_state() {
         h.arena.try_claim(&h.winner),
         Err(Ok(ArenaError::GameNotFinished)),
     );
-    assert_eq!(h.token.balance(&h.arena_id), 200);
+    assert_eq!(h.token.balance(&h.vault.address), 200);
     assert_eq!(h.token.balance(&h.winner), 0);
 }
 
@@ -377,7 +401,7 @@ fn stuck_vault_blocks_prize_payout() {
         Err(Ok(ArenaError::VaultWithdrawFailed)),
     );
     assert_eq!(h.token.balance(&h.winner), 0);
-    assert_eq!(h.token.balance(&h.arena_id), 200);
+    assert_eq!(h.token.balance(&h.vault.address), 200);
 }
 
 #[test]

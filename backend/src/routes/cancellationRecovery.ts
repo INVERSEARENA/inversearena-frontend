@@ -6,13 +6,13 @@
 
 import { Router } from "express";
 import { asyncHandler } from "../middleware/validate";
-import { prisma } from "../db/prisma";
+import { withPrisma } from "../services/boundServices";
 import { CancellationRecoveryService } from "../services/cancellationRecoveryService";
 import { apiError } from "../utils/apiError";
 
 export function createCancellationRecoveryRouter(authMiddleware: any): Router {
   const router = Router();
-  const recoveryService = new CancellationRecoveryService(prisma);
+  const recoveryService = withPrisma(CancellationRecoveryService)();
 
   /**
    * GET /api/arenas/:id/recovery

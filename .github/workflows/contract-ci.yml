@@ -64,7 +64,6 @@ jobs:
         #   runtime ("reference-types not enabled").
 
       - uses: pnpm/action-setup@v4
-        with:
 
       - uses: actions/setup-node@v4
         with:
@@ -87,6 +86,12 @@ jobs:
 
       - name: Install Stellar CLI
         run: cargo install --locked stellar-cli
+
+      # #1958: fail when a contract's public interface changes without the
+      # committed ABI snapshot being regenerated in the same change.
+      - name: Check ABI snapshots match built contracts (#1958)
+        working-directory: ./contract
+        run: ./scripts/generate_abi_snapshots.sh --check
 
       - name: Optimize contract WASM and enforce size budget
         working-directory: ./contract

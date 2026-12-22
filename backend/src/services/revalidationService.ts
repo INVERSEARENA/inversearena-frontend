@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "crypto";
 import { logger } from "../utils/logger";
 import { cache, tags } from "../cache/cacheService";
-import { invalidateContractCapability } from "./contractCapability";
+import { invalidateContractCapabilities } from "./contractCapability";
 
 /**
  * On-chain configuration change -> edge cache revalidation (#1626).
@@ -76,20 +76,19 @@ export class RevalidationService {
   ): Promise<RevalidationResult> {
     const requestId = randomUUID();
 
-    const purgedTags = ["arenas:list", "leaderboard"];
-    for (const tag of purgedTags) {
-      try {
-        await cache.invalidate(tag);
-      } catch (error) {
-        logger.warn({ err: error, tag, requestId }, "Failed to invalidate cache tag during revalidation");
-      }
+    let purgedTags: string[] = [];
+    try {
+      const deleted = await cache.invalidateTags([...REVALIDATION_TAGS]);
+      purgedTags = Object.keys(deleted);
+      logger.debug({ deleted, requestId }, "Purged cache tags during revalidation");
+    } catch (error) {
+      logger.warn(
+        { err: error, tags: REVALIDATION_TAGS, requestId },
+        "Failed to invalidate cache tags during revalidation",
+      );
     }
 
-    const invalidatedContracts: string[] = [];
-    for (const contractId of contracts) {
-      invalidateContractCapability(contractId, "upgrade_detected");
-      invalidatedContracts.push(contractId);
-    }
+    const invalidatedContracts = invalidateContractCapabilities(contracts, "upgrade_detected");
 
     const result: RevalidationResult = {
       purgedTags,
@@ -157,5 +156,5 @@ export class RevalidationService {
   }
 }
 
-/** Tags referenced by revalidation. Exported for the caller/tests. */
+/** Tags purged by every revalidation. Exported for the caller/tests. */
 export const REVALIDATION_TAGS = [tags.arenas(), tags.leaderboard()] as const;

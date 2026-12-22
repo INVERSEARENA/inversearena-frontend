@@ -1,5 +1,5 @@
 # Contributing to InverseArena
-
+ 
 ## Smart Contract Code Review Checklist
 
 Any PR that modifies a contract function involving the movement of funds, such as token transfers, vault interactions, or prize payouts, must be reviewed for compliance with the Checks-Effects-Interactions (CEI) pattern. Before approving the PR, reviewers must verify the following:
@@ -138,7 +138,7 @@ Pre-commit hooks are optional; install with `INSTALL_PRE_COMMIT=1`.
 
 ## PR workflow
 
-- Use `.github/PULL_REQUEST_TEMPLATE.md`; body checks require a linked issue and all checklist boxes checked.
+- Use `PULL_REQUEST_TEMPLATE.md`; body checks require a linked issue and all checklist boxes checked.
 - Branch from `main`; one issue per branch/PR.
 - PRs are labeled by `.github/workflows/pr-labeler.yml` using `.github/labeler.yml`.
 - CODEOWNERS routes reviews by area to `@INVERSEARENA/maintainers`.
@@ -182,3 +182,43 @@ The backend has migrated to Express 5. Contributors writing new route handlers o
 4. **Path Syntax (path-to-regexp v8)**:
    - Regexp parameters and wildcard paths use updated syntax. Optional parameters are written as `{/:param}` rather than `:param?`.
 
+
+## API versioning and deprecation headers (#1980)
+
+Backend CI emits the OpenAPI document for the pull request and for `main`,
+then runs `scripts/openapi-breaking-diff.mjs`. A breaking change (removed
+path/operation/field/response, changed type, narrowed enum, or new required
+input) fails CI unless the pull request:
+
+1. has the `api-breaking` label, and
+2. adds a `.changeset/*.md` entry describing the change and migration path.
+
+To evolve an API without a breaking change:
+
+- Add new optional fields or endpoints. Never rename or retype an existing field in place.
+- Keep existing enum values and response status codes; add new ones alongside them.
+- For removals or incompatible changes, publish the replacement first and mark the old
+  field/operation deprecated in its OpenAPI description. Send `Deprecation` and `Sunset`
+  HTTP response headers on deprecated routes and keep them working for at least one
+  minor release. Then remove them in a labelled breaking change with a changeset entry.
+- Emit the spec locally with `pnpm openapi:emit -- --out /tmp/openapi.json` and check breaking
+  changes against `main` with `pnpm openapi:breaking:check base.json head.json`.
+
+## Local development doctor (#1981)
+
+Run `pnpm doctor` to check Node/pnpm/Rust versions, backend and frontend env
+schemas, Postgres/Mongo/Redis connectivity, Soroban RPC passphrase and latest
+ledger, contract WASM hashes against `contract/deployment-manifest.json`, and
+pending Prisma migrations. Each check prints a pass/warn/fail status with a fix
+hint and docs link. Use `pnpm doctor --offline` to skip network checks and
+`pnpm doctor --json` for CI output. Doctor reuses `backend/src/config/env.ts` and
+`frontend/src/shared/config/env/spec.ts`, so the checks never drift from the
+real env schemas. See `README.md` and `.github/workflows/dev-tooling-ci.yml`.
+
+## Conventional Commits & Releases
+
+Pull request titles must follow Conventional Commits with an optional package scope:
+
+- Format: `<type>(<scope>): <summary>` (squash merges preserve the PR title as the commit message)
+- Allowed scopes: `frontend`, `backend`, `contracts/<name>`, `ops-cli`, `rate-limit`, `ci`, `docs`, `deps`
+- Changesets: Run `pnpm changeset` for user-facing or releasable package changes (docs-only PRs do not require a changeset). Contract releases include WASM hashes from `contract/deployment-manifest.json`.

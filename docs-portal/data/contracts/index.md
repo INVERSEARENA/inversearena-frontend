@@ -9,5 +9,6 @@ Generated from Rust doc comments in `contract/*/src`. Benchmark crates are exclu
 - [interfaces](./interfaces.md)
 - [oracle](./oracle.md)
 - [payout](./payout.md)
+- [reserve](./reserve.md)
 - [rwa-adapter](./rwa-adapter.md)
 - [staking](./staking.md)

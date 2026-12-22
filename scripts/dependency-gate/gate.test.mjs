@@ -83,7 +83,7 @@ test("normalizeNpmAudit extracts advisories and skips transitive pointers", () =
 });
 
 test("normalizePnpmAudit keeps GHSA as id and CVE as alias", () => {
-  const [next] = normalizePnpmAudit(fixture("pnpm-audit.json"), "frontend");
+  const next = normalizePnpmAudit(fixture("pnpm-audit.json"), "frontend").find((f) => f.package === "next");
   assert.equal(next.id, "GHSA-f82v-jwr5-mffw");
   assert.ok(next.aliases.includes("CVE-2025-29927"));
   assert.equal(next.severity, "critical");

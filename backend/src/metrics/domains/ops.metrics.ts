@@ -9,6 +9,15 @@ import {
   createHistogram,
 } from "../registry";
 
+export const arenaStatsFallbackTotal = createCounter(
+  {
+    name: "inversearena_arena_stats_fallback_total",
+    help: "Arena stats reads that fell back to aggregate SQL because no precomputed snapshot existed (#1979)",
+    labelNames: ["reason"],
+  },
+  { domain: "ops" },
+);
+
 export const serverTimeIssuedTotal = createCounter(
   {
     name: "inversearena_server_time_issued_total",
@@ -60,6 +69,15 @@ export const dashboardBootstrapSectionFailures = createCounter(
     name: "inversearena_dashboard_bootstrap_section_failures_total",
     help: "Dashboard bootstrap sections that failed or timed out, by section and reason",
     labelNames: ["section", "reason"],
+  },
+  { domain: "ops" },
+);
+
+export const dashboardBootstrapSectionCache = createCounter(
+  {
+    name: "inversearena_dashboard_bootstrap_section_cache_total",
+    help: "Dashboard section reads by cache result (hit/miss/coalesced), by section",
+    labelNames: ["section", "result"],
   },
   { domain: "ops" },
 );

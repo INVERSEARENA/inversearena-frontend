@@ -34,20 +34,35 @@ export class NotificationScheduler {
     dedupeKey: string;
     channel: NotificationChannel<TSubscription, TMessage>;
     store: NotificationDeliveryStore<TSubscription>;
-    message: TMessage;
+    message: TMessage | ((userId: string) => TMessage | Promise<TMessage>);
   }): Promise<DispatchResult> {
     const total: DispatchResult = { sent: 0, failed: 0, retryable: 0, expired: 0, skipped: 0 };
-    for (const userId of new Set(input.userIds)) {
-      try {
-        const result = await this.dispatcher.dispatch({ ...input, userId });
-        total.sent += result.sent;
-        total.failed += result.failed;
-        total.retryable += result.retryable;
-        total.expired += result.expired;
-        total.skipped += result.skipped;
-      } catch {
-        total.failed += 1;
-      }
+    const userIds = [...new Set(input.userIds)];
+    const concurrency = Math.max(1, Number(process.env.NOTIFICATION_FANOUT_CONCURRENCY ?? 10));
+    const chunkSize = 100;
+
+    for (let offset = 0; offset < userIds.length; offset += chunkSize) {
+      const chunk = userIds.slice(offset, offset + chunkSize);
+      let next = 0;
+      const workers = Array.from({ length: Math.min(concurrency, chunk.length) }, async () => {
+        while (next < chunk.length) {
+          const userId = chunk[next++];
+          try {
+            const message = typeof input.message === "function"
+              ? await (input.message as (userId: string) => TMessage | Promise<TMessage>)(userId)
+              : input.message;
+            const result = await this.dispatcher.dispatch({ ...input, userId, message });
+            total.sent += result.sent;
+            total.failed += result.failed;
+            total.retryable += result.retryable;
+            total.expired += result.expired;
+            total.skipped += result.skipped;
+          } catch {
+            total.failed += 1;
+          }
+        }
+      });
+      await Promise.all(workers);
     }
     return total;
   }

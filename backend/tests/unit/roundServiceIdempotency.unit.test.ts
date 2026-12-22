@@ -13,25 +13,19 @@ import { RoundState } from '../../src/types/round';
 import type { RoundInput } from '../../src/types/round';
 import { Money } from '../../src/types/money';
 
-jest.mock('../../src/services/onChainReader', () => ({
-  ...jest.requireActual('../../src/services/onChainReader'),
-  getOnChainActivePlayerIds: jest.fn(),
-  getOnChainWinner: jest.fn(),
-}));
-
 jest.mock('../../src/utils/metrics', () => ({
   ...jest.requireActual('../../src/utils/metrics'),
   refreshArenaMetrics: jest.fn().mockResolvedValue(undefined),
 }));
 jest.mock('../../src/cache/cacheService', () => ({
   invalidateArenaStats: jest.fn().mockResolvedValue(undefined),
+  invalidateRound: jest.fn().mockResolvedValue(undefined),
 }));
 
 import { RoundService, SorobanOnChainReader, IdempotencyConflictError } from '../../src/services/roundService';
-import { getOnChainActivePlayerIds, getOnChainWinner } from '../../src/services/onChainReader';
 
-const mockGetActivePlayers = getOnChainActivePlayerIds as jest.Mock;
-const mockGetWinner = getOnChainWinner as jest.Mock;
+const mockGetActivePlayers = jest.fn();
+const mockGetWinner = jest.fn();
 
 const ARENA_ID = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
 const ROUND_ID = '11111111-1111-4111-8111-111111111111';
@@ -100,7 +94,20 @@ function buildFakeIdempotentCommandRepo() {
 function buildService(roundState: RoundState = RoundState.OPEN) {
   const resolveAtomically = jest.fn().mockResolvedValue(undefined);
   const closeAtomically = jest.fn().mockResolvedValue(undefined);
-  const service = new RoundService({} as any, {} as any, new SorobanOnChainReader());
+  const service = new RoundService({} as any, {} as any, new SorobanOnChainReader({
+    arena: {
+      getActivePlayerIds: mockGetActivePlayers,
+      getWinner: mockGetWinner,
+      getOracleContract: async () => 'oracle',
+    },
+    oracle: {
+      getOracleReading: async () => ({
+        rateBps: 500,
+        observedAt: Math.floor(Date.now() / 1000),
+        sourceVersion: 1,
+      }),
+    },
+  } as any));
 
   (service as any).roundRepo = {
     findById: jest.fn().mockResolvedValue({

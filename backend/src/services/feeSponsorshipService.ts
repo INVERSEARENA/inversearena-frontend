@@ -48,6 +48,7 @@ import {
 } from "../cache/feeEligibilityStore";
 import { prisma as defaultPrisma } from "../db/prisma";
 import { logger } from "../utils/logger";
+import { newId } from "../utils/id";
 import {
   feeEligibilityIssuedTotal,
   feeEligibilityConsumedTotal,
@@ -185,7 +186,7 @@ export class FeeSponsorshipService {
     if (spent) return toToken(fromAudit(spent));
 
     const { record, created } = await this.store.issue({
-      tokenId: `fse_${randomUUID()}`,
+      tokenId: newId("fse"),
       winnerId,
       transactionType,
       transactionId,

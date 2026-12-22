@@ -1,19 +1,15 @@
 /**
  * Tests for the deterministic fault-injection helpers (#1461): timeout,
  * stale response, duplicate delivery, and partial outage across RPC, Redis,
- * and queue targets, plus a cross-module flow through onChainReader.
+ * and queue targets, plus a cross-module flow through the chain readers.
  */
-import { test, afterEach } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert";
 import { Account, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import type Redis from "ioredis";
 
-import {
-  getOnChainContractVersion,
-  getOnChainSnapshotOrThrow,
-  setRpcServerForTest,
-  type OnChainRpcServer,
-} from "../../src/services/onChainReader";
+import { createChainReaders } from "../../src/services/chain";
+import type { ChainRpc } from "../../src/services/chain/contractViewClient";
 import {
   FaultConfigError,
   FaultInjector,
@@ -35,7 +31,7 @@ function functionNameOf(tx: { operations: Array<{ func?: xdr.HostFunction }> }):
   return tx.operations[0]!.func!.invokeContract().functionName().toString();
 }
 
-function stubRpc(handlers: Record<string, () => xdr.ScVal>): OnChainRpcServer {
+function stubRpc(handlers: Record<string, () => xdr.ScVal>): ChainRpc {
   return {
     getAccount: async () => new Account(SOURCE, "1"),
     simulateTransaction: (async (tx: { operations: Array<{ func?: xdr.HostFunction }> }) => {
@@ -51,7 +47,7 @@ function stubRpc(handlers: Record<string, () => xdr.ScVal>): OnChainRpcServer {
         minResourceFee: "100",
         result: { retval: handler() },
       };
-    }) as unknown as OnChainRpcServer["simulateTransaction"],
+    }) as unknown as ChainRpc["simulateTransaction"],
   };
 }
 
@@ -73,10 +69,6 @@ class MemoryRedis {
     return this;
   }
 }
-
-afterEach(() => {
-  setRpcServerForTest(null);
-});
 
 // ---------------------------------------------------------------------------
 // FaultInjector core
@@ -242,14 +234,14 @@ test("FaultQueueDelivery: rejects invalid attempts and job ids", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// RPC + onChainReader (cross-module)
+// RPC + chain readers (cross-module)
 // ---------------------------------------------------------------------------
 
 test("integration: RPC timeout on one view call surfaces as a snapshot read failure", async () => {
   const injector = new FaultInjector([
     { target: "rpc", kind: "timeout", operation: "simulateTransaction", key: "game_state" },
   ]);
-  setRpcServerForTest(
+  const { arena } = createChainReaders(
     createFaultyRpcServer(
       stubRpc({
         get_player_count: () => nativeToScVal(3, { type: "u32" }),
@@ -260,7 +252,7 @@ test("integration: RPC timeout on one view call surfaces as a snapshot read fail
     ),
   );
 
-  await assert.rejects(() => getOnChainSnapshotOrThrow(CONTRACT, VAULT), /Injected timeout/);
+  await assert.rejects(() => arena.getSnapshotOrThrow(CONTRACT, VAULT), /Injected timeout/);
   assert.strictEqual(injector.stats("rpc").faults.timeout, 1);
 });
 
@@ -269,26 +261,26 @@ test("integration: stale RPC response replays the earlier contract version", asy
   const injector = new FaultInjector([
     { target: "rpc", kind: "stale", operation: "simulateTransaction", onCalls: [2] },
   ]);
-  setRpcServerForTest(
+  const { client } = createChainReaders(
     createFaultyRpcServer(stubRpc({ version: () => nativeToScVal(version, { type: "u32" }) }), injector),
   );
 
-  assert.strictEqual(await getOnChainContractVersion(CONTRACT), 1);
+  assert.strictEqual(await client.getContractVersion(CONTRACT), 1);
   version = 2;
-  assert.strictEqual(await getOnChainContractVersion(CONTRACT), 1);
-  assert.strictEqual(await getOnChainContractVersion(CONTRACT), 2);
+  assert.strictEqual(await client.getContractVersion(CONTRACT), 1);
+  assert.strictEqual(await client.getContractVersion(CONTRACT), 2);
 });
 
 test("integration: partial RPC outage recovers on caller retry", async () => {
   const injector = new FaultInjector([
     { target: "rpc", kind: "outage", operation: "getAccount", times: 1 },
   ]);
-  setRpcServerForTest(
+  const { client } = createChainReaders(
     createFaultyRpcServer(stubRpc({ version: () => nativeToScVal(7, { type: "u32" }) }), injector),
   );
 
-  await assert.rejects(() => getOnChainContractVersion(CONTRACT));
-  assert.strictEqual(await getOnChainContractVersion(CONTRACT), 7);
+  await assert.rejects(() => client.getContractVersion(CONTRACT));
+  assert.strictEqual(await client.getContractVersion(CONTRACT), 7);
   const stats = injector.stats("rpc");
   assert.strictEqual(stats.faults.outage, 1);
   assert.ok(stats.success >= 2);

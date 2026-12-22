@@ -1,10 +1,11 @@
 import { createCipheriv, createDecipheriv, createECDH, createHmac, randomBytes } from "crypto";
 import type { PrismaClient } from "@prisma/client";
-import jwt from "jsonwebtoken";
+import { signToken } from "../config/tokenSigning";
 import { NotificationPreferencesService } from "./notificationPreferencesService";
 import { logger } from "../utils/logger";
 import { env } from "../config/env";
 import { NotificationDispatcher, NotificationScheduler, type NotificationChannel } from "./notificationChannels";
+import { normalizeNotificationLocale, renderNotification } from "./notificationContent";
 
 /**
  * Web Push delivery for time-critical round phase alerts (#1571).
@@ -219,6 +220,28 @@ export class PushService {
     }
   }
 
+  async sendPushToUser(userId: string, message: PushMessage): Promise<boolean> {
+    const subscriptions = await this.prisma.pushSubscription.findMany({
+      where: { userId },
+      select: { id: true, userId: true, endpoint: true, p256dh: true, auth: true, userAgent: true },
+    });
+    if (subscriptions.length === 0) return false;
+
+    let sent = false;
+    for (const subscription of subscriptions as StoredPushSubscription[]) {
+      try {
+        const outcome = await this.sendPush(subscription, message);
+        sent ||= outcome === "sent";
+      } catch (error) {
+        logger.warn(
+          { subsystem: "push", userId, err: error instanceof Error ? error.message : String(error) },
+          "Direct push delivery failed",
+        );
+      }
+    }
+    return sent;
+  }
+
   async createSubscription(
     userId: string,
     payload: PushSubscriptionPayload,
@@ -324,10 +347,10 @@ export class PushService {
   private buildVapidAuthHeader(endpoint: string): string {
     const vapid = this.requireVapid();
     const audience = new URL(endpoint).origin;
-    const token = jwt.sign(
+    const token = signToken(
+      "push-vapid",
       { aud: audience, exp: Math.floor(Date.now() / 1000) + 12 * 60 * 60, sub: vapid.subject },
-      vapid.privateKey,
-      { algorithm: "ES256" },
+      { signingKey: vapid.privateKey },
     );
     return `vapid t=${token}, k=${vapid.publicKey}`;
   }
@@ -437,7 +460,25 @@ export class PushService {
       preferenceType: prefType,
       dedupeKey,
       channel,
-      message: input.message,
+      message: async (targetUserId) => {
+        const preferences = await this.prefs.getPreferences(targetUserId);
+        const locale = normalizeNotificationLocale(preferences.emailLocale);
+        if (input.type === "rematch") {
+          return {
+            ...input.message,
+            title: locale === "es" ? "Revancha disponible" : "Rematch available",
+            body: renderNotification(locale, "rematch.available"),
+          };
+        }
+        if (input.type === "round-started") {
+          return {
+            ...input.message,
+            title: locale === "es" ? "Ronda resuelta" : "Round resolved",
+            body: renderNotification(locale, "round.resolved", { roundNumber: input.roundNumber }),
+          };
+        }
+        return input.message;
+      },
       store: {
         list: async (targetUserId) => this.prisma.pushSubscription.findMany({
           where: { userId: targetUserId },

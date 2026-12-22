@@ -50,7 +50,7 @@ slate.
 
 | Concern | Owner |
 |---|---|
-| Decoding raw Soroban RPC events into typed `ArenaProjectionEvent`s | `backend/src/services/onChainReader.ts` (`toArenaProjectionEvent`, `getArenaEvents`) |
+| Decoding raw Soroban RPC events into typed `ArenaProjectionEvent`s | `backend/src/services/chain/` (`arenaEventDecoder.ts`, `ArenaReader.getEvents`) |
 | The canonical fold (event ⊕ state → state) | `backend/src/services/projection/arenaProjectionFold.ts` — the **single enforced implementation**; no other module may re-derive projected arena state from events |
 | Checkpoint persistence (read/write/lease) | `backend/src/services/projection/arenaProjectionCheckpointStore.ts`, backed by the `ArenaProjectionCheckpoint` Prisma model |
 | Orchestrating replay (genesis-or-checkpoint → paginated fetch → fold → checkpoint) | `backend/src/services/projection/arenaProjectionReplay.ts` |

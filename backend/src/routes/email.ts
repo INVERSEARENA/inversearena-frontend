@@ -9,14 +9,13 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
 import { env } from "../config/env";
-import { prisma } from "../db/prisma";
 import { asyncHandler } from "../middleware/validate";
 import type { EmailAddressService } from "../services/email/emailAddressService";
 import { getEmailRuntime } from "../services/email/emailRuntime";
 import { CATEGORY_LABELS, escapeHtml } from "../services/email/emailTemplates";
 import { verifyWebhook } from "../services/email/emailTokens";
 import { EMAIL_LOCALES } from "../services/notificationPreferencesService";
-import { ensurePostgresUserId } from "../services/postgresUser";
+import { resolvePostgresUserId } from "../services/postgresUser";
 import { apiError } from "../utils/apiError";
 import { logger } from "../utils/logger";
 import { STRING_LIMITS } from "../validation/payloadLimits";
@@ -67,8 +66,8 @@ export interface EmailRouterDeps {
 }
 
 const defaultDeps: EmailRouterDeps = {
-  addresses: () => getEmailRuntime(prisma)?.addresses ?? null,
-  resolveUserId: (walletAddress) => ensurePostgresUserId(prisma, walletAddress),
+  addresses: () => getEmailRuntime()?.addresses ?? null,
+  resolveUserId: (walletAddress) => resolvePostgresUserId(walletAddress),
 };
 
 export function createEmailRouter(

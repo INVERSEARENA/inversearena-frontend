@@ -9,7 +9,9 @@
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
-import { prisma } from "../db/prisma";
+import { withPrisma } from "../services/boundServices";
+import { ArenaRepository } from "../services/arenaRepository";
+import { WindDownKeeper } from "../services/windDownKeeper";
 import { CreatorService, type CreatorAction } from "../services/creatorService";
 import { apiError } from "../utils/apiError";
 
@@ -37,7 +39,9 @@ const ActionSchema = z.object({
 
 export function createCreatorRouter(authMiddleware: RequestHandler): Router {
   const router = Router();
-  const creatorService = new CreatorService(prisma);
+  const creatorService = withPrisma(CreatorService)();
+  const arenas = new ArenaRepository();
+  const windDowns = withPrisma(WindDownKeeper)();
 
   /**
    * GET /api/creator/arenas
@@ -138,6 +142,28 @@ export function createCreatorRouter(authMiddleware: RequestHandler): Router {
    * GET /api/creator/earnings
    * Host earnings ledger with per-asset totals and keyset pagination (#1898, partial).
    */
+  /**
+   * GET /api/creator/arenas/:arenaId/wind-down
+   * Wind-down progress for an arena the caller created (#1973); 404 when none.
+   */
+  router.get(
+    "/arenas/:arenaId/wind-down",
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const walletAddress = req.user?.id;
+      if (!walletAddress) {
+        throw apiError(401, "UNAUTHORIZED", "Wallet authentication required");
+      }
+      const arenaId = z.string().min(1).parse(req.params.arenaId);
+      if ((await arenas.findCreator(arenaId)) !== walletAddress) {
+        throw apiError(404, "NOT_FOUND", "Arena not found");
+      }
+      const record = await windDowns.get(arenaId);
+      if (!record) throw apiError(404, "NOT_FOUND", "No wind-down for this arena");
+      res.json(record);
+    }),
+  );
+
   router.get(
     "/earnings",
     authMiddleware,

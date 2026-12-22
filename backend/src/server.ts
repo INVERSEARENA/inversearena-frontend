@@ -18,17 +18,19 @@ import { ArenaBackfillWorker } from "./workers/arenaBackfillWorker";
 import { RetentionWorker } from "./workers/retentionWorker";
 import { JackpotAwardWorker } from "./workers/jackpotAwardWorker";
 import { VaultShortfallWorker } from "./workers/vaultShortfallWorker";
+import { WindDownKeeper } from "./services/windDownKeeper";
 import {
   createReserveStateReaderFromEnv,
   createVaultSolvencySnapshotProviderFromEnv,
 } from "./services/vaultSolvencyReader";
 import { createJackpotFundingAdapterFromEnv } from "./services/jackpotFundingAdapter";
 import { createJackpotPayoutSubmitter } from "./services/jackpotPayoutSubmitter";
-import { jackpotService } from "./services/jackpotService";
+import { getContainer } from "./container";
+const { jackpotService } = getContainer();
 import { AdminService } from "./services/adminService";
 import { AuthService } from "./services/authService";
 import { RoundService } from "./services/roundService";
-import { RoundProofBundleService } from "./services/roundProofBundleService";
+import { RoundProofBundleService } from "./proof/roundProofBundleService";
 import { TransactionIntentService } from "./services/transactionIntentService";
 import { createTxQueue } from "./queues/txQueue";
 import { startTxReconcilerWorker } from "./workers/txReconciler";
@@ -51,6 +53,7 @@ import { logger } from "./utils/logger";
 import { env } from "./config/env";
 import { startEventLoopMonitoring, stopEventLoopMonitoring } from "./metrics/domains/ops.metrics";
 import { closeSharedXdrDecodePool } from "./services/xdrDecodePool";
+import { closeChainReaders } from "./services/chain";
 
 const PORT = Number(env.PORT ?? 3001);
 const CONTRACT_ID_REGEX = /^C[A-Z2-7]{55}$/;
@@ -62,7 +65,7 @@ async function main() {
   await connectDB();
   await redis.connect();
   // #1841: refuse startup if persisted chain data belongs to a different Stellar network.
-  const configuredNetwork = process.env.STELLAR_NETWORK_PASSPHRASE?.trim() || "Test SDF Network ; September 2015";
+  const configuredNetwork = env.STELLAR_NETWORK_PASSPHRASE?.trim() || "Test SDF Network ; September 2015";
   const mismatchedArena = await prisma.arena.findFirst({ where: { network: { not: configuredNetwork } }, select: { id: true, network: true } });
   if (mismatchedArena) {
     throw new Error(`network_mismatch:db_configured_for_different_network:${mismatchedArena.network}`);
@@ -212,6 +215,17 @@ async function main() {
     vaultSolvencySnapshots ? new VaultShortfallWorker(vaultSolvencySnapshots, reserveStateReader ?? undefined) : null;
   vaultShortfallWorker?.start();
 
+  // #1973: wind down live arenas whose vault, oracle or token was disabled.
+  // Needs the keeper key; without it the console still lists affected arenas.
+  const windDownKeeper = env.ARENA_ADMIN_SECRET ? new WindDownKeeper(prisma) : null;
+  const windDownTimer = windDownKeeper
+    ? setInterval(
+        () => void windDownKeeper.runOnce().catch((err) => logger.error({ err }, "wind-down scan failed")),
+        Number(env.WIND_DOWN_KEEPER_INTERVAL_MS ?? 60_000),
+      )
+    : null;
+  windDownTimer?.unref?.();
+
   // #1896: throws at boot if EMAIL_PROVIDER is set but incomplete.
   const emailRuntime = getEmailRuntime(prisma);
   const emailWorker = emailRuntime ? await startEmailWorker(prisma, emailRuntime) : null;
@@ -238,6 +252,8 @@ async function main() {
       httpServer,
       txQueue,
       stopWorkers: async () => {
+        // First, so workers draining below are not held up by a slow RPC.
+        closeChainReaders();
         await Promise.all([
           reconciler.close(),
           outboxDispatcher.stop(),
@@ -246,6 +262,7 @@ async function main() {
           closeSharedXdrDecodePool(), // #1834: drain XDR decode worker pool
         ]);
         clearInterval(jackpotAwardTimer);
+        if (windDownTimer) clearInterval(windDownTimer);
         vaultShortfallWorker?.stop();
         stopEventLoopMonitoring(); // #1834: stop event loop monitoring
       },

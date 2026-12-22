@@ -7,8 +7,8 @@ dist/
 out/
 build/
 
-# Rust / Soroban (workspace build artifacts)
-contract/target/
+# Rust / Soroban build artifacts (everywhere)
+target/
 
 # Testing & caches
 coverage/

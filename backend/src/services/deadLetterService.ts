@@ -43,6 +43,16 @@ export interface RedriveResult {
   status: "requeued" | "already_paid" | "resolved";
 }
 
+interface StatusError extends Error {
+  status: number;
+}
+
+function metadataOf(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
 export class DeadLetterService {
   constructor(
     private readonly transactions: TransactionRepository,
@@ -62,14 +72,16 @@ export class DeadLetterService {
     const records = await this.transactions.findByStatus("dead", limit + 1);
 
     const filtered = arenaId
-      ? records.filter((r) => (r as any).metadata?.arenaId === arenaId)
+      ? records.filter((r) => metadataOf((r as unknown as { metadata?: unknown }).metadata).arenaId === arenaId)
       : records;
 
     const items: DeadLetterItem[] = filtered.slice(0, limit).map((r) => ({
       id: r.id,
       kind: "payout" as const,
       payoutId: r.payoutId ?? undefined,
-      arenaId: (r as any).metadata?.arenaId,
+      arenaId: typeof metadataOf((r as unknown as { metadata?: unknown }).metadata).arenaId === "string"
+        ? String(metadataOf((r as unknown as { metadata?: unknown }).metadata).arenaId)
+        : undefined,
       status: "dead" as const,
       attempts: r.attempts,
       lastError: r.errorMessage ?? null,
@@ -92,7 +104,9 @@ export class DeadLetterService {
       id: tx.id,
       kind: "payout",
       payoutId: tx.payoutId ?? undefined,
-      arenaId: (tx as any).metadata?.arenaId,
+      arenaId: typeof metadataOf((tx as unknown as { metadata?: unknown }).metadata).arenaId === "string"
+        ? String(metadataOf((tx as unknown as { metadata?: unknown }).metadata).arenaId)
+        : undefined,
       status: "dead",
       attempts: tx.attempts,
       lastError: tx.errorMessage ?? null,
@@ -112,9 +126,9 @@ export class DeadLetterService {
   ): Promise<RedriveResult> {
     const tx = await this.transactions.findById(id);
     if (!tx || tx.status !== "dead") {
-      const err: any = new Error("Dead-letter item not found or not in dead state");
-      err.status = 404;
-      throw err;
+      const error = new Error("Dead-letter item not found or not in dead state") as StatusError;
+      error.status = 404;
+      throw error;
     }
 
     // On-chain double-payment guard: check if payout already landed
@@ -169,9 +183,9 @@ export class DeadLetterService {
   async markResolved(id: string, adminId: string, reason: string): Promise<void> {
     const tx = await this.transactions.findById(id);
     if (!tx || tx.status !== "dead") {
-      const err: any = new Error("Dead-letter item not found or not in dead state");
-      err.status = 404;
-      throw err;
+      const error = new Error("Dead-letter item not found or not in dead state") as StatusError;
+      error.status = 404;
+      throw error;
     }
 
     await this.transactions.update(id, {
@@ -194,8 +208,11 @@ export class DeadLetterService {
   private async checkOnChainPaid(payoutId: string): Promise<boolean> {
     // Delegate to payoutOrchestrator's on-chain status check if available.
     // The orchestrator exposes isPaid(payoutId) → boolean via the payout contract.
-    if (typeof (this.payoutOrchestrator as any).isPaid === "function") {
-      return (this.payoutOrchestrator as any).isPaid(payoutId);
+    const orchestrator = this.payoutOrchestrator as unknown as {
+      isPaid?: (payoutId: string) => boolean | Promise<boolean>;
+    };
+    if (typeof orchestrator.isPaid === "function") {
+      return Boolean(await orchestrator.isPaid(payoutId));
     }
     // No on-chain reader available — conservative: do not assume paid.
     return false;

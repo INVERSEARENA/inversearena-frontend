@@ -29,6 +29,571 @@
       "source": "backend/README.md",
       "target": "./docs/IMPLEMENTATION_SUMMARY.md",
       "reason": "Pre-existing backend README points to an untracked implementation summary document."
+    },
+    {
+      "source": "CONTRIBUTING.md",
+      "target": "scripts/.seed-state.json",
+      "reason": "Generated locally at run time; never committed."
+    },
+    {
+      "source": "DEPLOYMENT.md",
+      "target": "contract/deployed.json",
+      "reason": "Generated locally at run time; never committed."
+    },
+    {
+      "source": "DEPLOYMENT.md",
+      "target": "deployed.json",
+      "reason": "Generated locally at run time; never committed."
+    },
+    {
+      "source": "README.md",
+      "target": "arena_manager.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "README.md",
+      "target": "rwa_adapter.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "README.md",
+      "target": "random_engine.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "README.md",
+      "target": "payout.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "README.md",
+      "target": "factory.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "docs/CONTRIBUTING_CONTRACTS.md",
+      "target": "errors.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "docs/CONTRIBUTING_CONTRACTS.md",
+      "target": "contract/arena/src/test.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "docs/RWA_YIELD_FLOW.md",
+      "target": "arena_manager.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "docs/RWA_YIELD_FLOW.md",
+      "target": "rwa_adapter.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "docs/RWA_YIELD_FLOW.md",
+      "target": "payout.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "docs/RWA_YIELD_FLOW.md",
+      "target": "random_engine.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "docs/RWA_YIELD_FLOW.md",
+      "target": "staking/lib.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "docs/arena-discovery-backfill.md",
+      "target": "onChainReader.ts",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "docs/arena-discovery-backfill.md",
+      "target": "onChainReader.factoryArenaPage.unit.test.ts",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "docs/design/dependency-threat-gate.md",
+      "target": "backend/package-lock.json",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "docs/design/dependency-threat-gate.md",
+      "target": "frontend/pnpm-lock.yaml",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "docs/design/dependency-threat-gate.md",
+      "target": "gate-summary.json",
+      "reason": "Generated locally at run time; never committed."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1592-onchain-settlement-migration.md",
+      "target": "backend/src/services/settlementReader.ts",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1592-onchain-settlement-migration.md",
+      "target": "backend/src/scripts/reconcileSettlements.ts",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1592-onchain-settlement-migration.md",
+      "target": ".eslintrc.js",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1592-onchain-settlement-migration.md",
+      "target": "backend/tests/settlementReader.test.ts",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1594-factory-decoupling.md",
+      "target": "contract/arena-interface/Cargo.toml",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1594-factory-decoupling.md",
+      "target": "contract/arena-interface/src/lib.rs",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1594-factory-decoupling.md",
+      "target": "contract/tests/integration/factory_deploy.rs",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1595-arena-module-split.md",
+      "target": "contract/arena/src/modules/mod.rs",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1595-arena-module-split.md",
+      "target": "contract/arena/src/modules/lifecycle.rs",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1595-arena-module-split.md",
+      "target": "contract/arena/src/modules/gameplay.rs",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1595-arena-module-split.md",
+      "target": "contract/arena/src/modules/settlement.rs",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1595-arena-module-split.md",
+      "target": "contract/arena/src/modules/admin.rs",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/implementation-guides/issue-1595-arena-module-split.md",
+      "target": "contract/arena/tests/lifecycle.rs",
+      "reason": "Implementation guide: proposes a file that has not been created."
+    },
+    {
+      "source": "docs/projection-checkpoint-replay.md",
+      "target": "onChainReader.ts",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "backend/docs/CLAIM_INBOX.md",
+      "target": "onChainReader.ts",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "backend/docs/COMMIT_RECEIPT_DESIGN.md",
+      "target": "onChainReader.ts",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "backend/docs/CONTRACT_CAPABILITY_NEGOTIATION.md",
+      "target": "onChainReader.ts",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "backend/docs/CONTRACT_CAPABILITY_NEGOTIATION.md",
+      "target": "tests/onChainReader.snapshot.unit.test.ts",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "backend/docs/DISPUTE_EVIDENCE_PACKAGE_DESIGN.md",
+      "target": "sqlTransactionRepository.ts",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "backend/docs/ORACLE_FRESHNESS_POLICY_DESIGN.md",
+      "target": "backend/src/services/onChainReader.ts",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "backend/docs/ORACLE_FRESHNESS_POLICY_DESIGN.md",
+      "target": "backend/frontend/",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "backend/docs/XDR_DECODE_POOL.md",
+      "target": "onChainReader.ts",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "contract/ARCHITECTURE.md",
+      "target": "timeout_round",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/BOUNDS.md",
+      "target": "Submission(round, player)",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/BOUNDS.md",
+      "target": "contract/arena/src/bounds.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "contract/BOUNDS.md",
+      "target": "set_capacity",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/BOUNDS.md",
+      "target": "required_stake_amount",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/BOUNDS.md",
+      "target": "submit_choice",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/CONTRACTS.md",
+      "target": "max_active_pools",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/CONTRACTS.md",
+      "target": "pending_rate",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "get_player",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "submit_choice",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "Submission(n, player)",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "timeout_round",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "HeadsSubmitters(n)",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "TailsSubmitters(n)",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "Survivor(player)",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "Eliminated(player)",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "get_round",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "get_choice",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "Survivor(winner)",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "set_capacity",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "get_arena_state",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "get_user_state",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "is_survivor",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "has_submitted",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "has_claimed",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/DATA_MODEL.md",
+      "target": "live_until",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/ERRORS.md",
+      "target": "op_underfunded",
+      "reason": "Stellar network / Soroban host result code, not a symbol of this repository."
+    },
+    {
+      "source": "contract/ERRORS.md",
+      "target": "tx_bad_auth",
+      "reason": "Stellar network / Soroban host result code, not a symbol of this repository."
+    },
+    {
+      "source": "contract/ERRORS.md",
+      "target": "resolve_round_page",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/ERRORS.md",
+      "target": "finalize_resolution",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/ERRORS.md",
+      "target": "soroban-env-host/src/builtin_contracts/contract_error.rs",
+      "reason": "Path inside the upstream soroban-env-host crate."
+    },
+    {
+      "source": "contract/ERRORS.md",
+      "target": "tx_too_late",
+      "reason": "Stellar network / Soroban host result code, not a symbol of this repository."
+    },
+    {
+      "source": "contract/EVENTS.md",
+      "target": "timeout_round()",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/EVENTS.md",
+      "target": "deferred_amount",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/TEST_EXTRACTION_GUIDE.md",
+      "target": "contract/oracle/src/test.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "contract/TEST_EXTRACTION_GUIDE.md",
+      "target": "contract/factory/src/test.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "contract/docs/COST_BENCHMARKS.md",
+      "target": "resolve_round_page",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/docs/COST_BENCHMARKS.md",
+      "target": "finalize_resolution",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/docs/MUTATION_TESTING.md",
+      "target": "log/",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "contract/docs/MUTATION_TESTING.md",
+      "target": "diff/",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "contract/payout/PAYOUT_DESTINATION_BINDING.md",
+      "target": "register_destination(payout_id, destination)",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/payout/PAYOUT_DESTINATION_BINDING.md",
+      "target": "get_destination",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/payout/PAYOUT_DESTINATION_BINDING.md",
+      "target": "register_destination",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "contract/payout/PAYOUT_DESTINATION_BINDING.md",
+      "target": "dst_reg",
+      "reason": "Pre-existing: names a symbol or storage key that is not in the current contract source; needs a contract-owner rewrite."
+    },
+    {
+      "source": "frontend/README.md",
+      "target": "arena_manager.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "frontend/README.md",
+      "target": "rwa_adapter.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "frontend/README.md",
+      "target": "random_engine.rs",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "frontend/IMPLEMENTATION_SUMMARY.md",
+      "target": "package-lock.json",
+      "reason": "Pre-existing: the referenced file was renamed, split or removed, with no single replacement."
+    },
+    {
+      "source": "CONFLICT_RESOLUTION_SUMMARY.md",
+      "target": "backend/src/services/asyncProofBundleService.ts",
+      "reason": "Historical record of the layout before #1940 moved proof code to backend/src/proof/."
+    },
+    {
+      "source": "CONFLICT_RESOLUTION_SUMMARY.md",
+      "target": "backend/src/services/asyncProofEvidenceService.ts",
+      "reason": "Historical record of the layout before #1940 moved proof code to backend/src/proof/."
+    },
+    {
+      "source": "IMPLEMENTATION_NOTES_PROOF.md",
+      "target": "backend/src/services/proofStorageService.ts",
+      "reason": "Historical record of the layout before #1940 moved proof code to backend/src/proof/."
+    },
+    {
+      "source": "IMPLEMENTATION_NOTES_PROOF.md",
+      "target": "backend/src/services/roundProofBundleService.ts",
+      "reason": "Historical record of the layout before #1940 moved proof code to backend/src/proof/."
+    },
+    {
+      "source": "IMPLEMENTATION_NOTES_PROOF.md",
+      "target": "backend/src/services/disputeEvidenceService.ts",
+      "reason": "Historical record of the layout before #1940 moved proof code to backend/src/proof/."
+    },
+    {
+      "source": "PR_DESCRIPTION_1775_UPDATED.md",
+      "target": "backend/src/services/proofStorageService.ts",
+      "reason": "Historical record of the layout before #1940 moved proof code to backend/src/proof/."
+    },
+    {
+      "source": "PR_DESCRIPTION_1775_UPDATED.md",
+      "target": "backend/src/services/asyncProofBundleService.ts",
+      "reason": "Historical record of the layout before #1940 moved proof code to backend/src/proof/."
+    },
+    {
+      "source": "PR_DESCRIPTION_1775_UPDATED.md",
+      "target": "backend/src/services/asyncProofEvidenceService.ts",
+      "reason": "Historical record of the layout before #1940 moved proof code to backend/src/proof/."
+    },
+    {
+      "source": "RESOLUTION_COMPLETE.md",
+      "target": "backend/src/services/asyncProofBundleService.ts",
+      "reason": "Historical record of the layout before #1940 moved proof code to backend/src/proof/."
+    },
+    {
+      "source": "RESOLUTION_COMPLETE.md",
+      "target": "backend/src/services/asyncProofEvidenceService.ts",
+      "reason": "Historical record of the layout before #1940 moved proof code to backend/src/proof/."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "ACCEPTANCE_CRITERIA_VERIFICATION.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "docs/CONFIGURE_ARENA_TESTS.rs",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "IMPLEMENTATION_NOTES.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "IMPLEMENTATION_NOTES_PGBOUNCER.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "IMPLEMENTATION_NOTES_PROOF.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "PR_DESCRIPTION_1775_UPDATED.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "CONFLICT_RESOLUTION_SUMMARY.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "RESOLUTION_COMPLETE.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "IMPLEMENTATION_NOTES_PUSH.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "REFERRAL_IMPLEMENTATION_SUMMARY.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "contract/extract.js",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": "contract/CONTRACTS.md",
+      "reason": "Intentional: the index names this file to record that it was removed in #1963."
+    },
+    {
+      "source": "docs/implementation-index.md",
+      "target": ".next/",
+      "reason": "Build output directory named as an example; never committed."
     }
   ]
 }

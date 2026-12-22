@@ -5,7 +5,7 @@ End-to-end reference for building, deploying, and running the InverseArena stack
 ---
 
 ## Quick Start for Contributors
-
+ 
 > Get from `git clone` to a running testnet environment in under 5 minutes.
 
 ### 1. Install prerequisites

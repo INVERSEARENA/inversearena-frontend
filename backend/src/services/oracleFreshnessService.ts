@@ -10,7 +10,7 @@
  * Ownership: this module owns classification and the reject/accept decision
  * only. It does not itself read the chain — `OracleReader` (below) is
  * injected so this file stays independently testable from
- * `onChainReader.ts`'s much larger dependency graph, mirroring
+ * `chain/oracleReader.ts`'s much larger dependency graph, mirroring
  * `disputeEvidenceService.ts`'s `CommitStatusReader` pattern (#1517).
  */
 
@@ -23,8 +23,8 @@ import {
 
 export type OracleFreshness = "fresh" | "warning" | "stale" | "unavailable";
 
-/** Local mirror of `onChainReader.ts`'s `OnChainOracleReading` — see that file's own
- * doc comment for why this is duplicated rather than imported. */
+/** Local mirror of `chain/oracleReader.ts`'s `OnChainOracleReading`, duplicated
+ * rather than imported for the reason in the module comment above. */
 export interface OracleReading {
   rateBps: number;
   observedAt: number;

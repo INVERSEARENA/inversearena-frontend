@@ -222,12 +222,17 @@ describe("email notifications (#1896)", () => {
     const service = new DataExportService(prisma);
     const mongoUserId = "65f000000000000000000000";
 
-    const archive = await service.exportUserData(mongoUserId, wallet);
-    expect(archive.data.notificationPreferences).toMatchObject({ email: address });
-    expect(archive.data.notificationPreferences).not.toHaveProperty("emailVerificationHash");
+    const exported: Record<string, unknown>[] = [];
+    for await (const line of service.exportUserData(mongoUserId, wallet)) {
+      if (line.type === "record" && line.section === "postgres.NotificationPreference") {
+        exported.push(line.data);
+      }
+    }
+    expect(exported).toEqual([expect.objectContaining({ email: address })]);
+    expect(exported[0]).not.toHaveProperty("emailVerificationHash");
 
     const { deleted } = await service.executeErasure(mongoUserId, wallet);
-    expect(deleted).toContain("notification preferences and email address");
+    expect(deleted).toContain("postgres NotificationPreference");
     expect(await prisma.notificationPreference.findUnique({ where: { userId } })).toBeNull();
     // Still not mailed if someone adds it again.
     expect(await addresses.isSuppressed(address)).toBe(true);

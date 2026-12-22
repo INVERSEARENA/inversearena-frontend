@@ -1,0 +1,1313 @@
+[
+  {
+    "reader": "arena",
+    "method": "getRoundResult",
+    "case": "resolved round",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      3
+    ],
+    "responses": {
+      "get_round_result": {
+        "retval": "AAAAEQAAAAEAAAACAAAADwAAAAplbGltaW5hdGVkAAAAAAADAAAABAAAAA8AAAAJc3Vydml2b3JzAAAAAAAAAwAAAAI="
+      },
+      "get_yield_snapshot": {
+        "retval": "AAAAEQAAAAEAAAABAAAADwAAAAdhY2NydWVkAAAAAAoAAAAAAAAAAAAAAAAAAAOE"
+      }
+    },
+    "expected": {
+      "value": {
+        "eliminated": {
+          "$bigint": "4"
+        },
+        "survivors": {
+          "$bigint": "2"
+        },
+        "yieldSnapshot": {
+          "$bigint": "900"
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getRoundResult",
+    "case": "falls back to the inline yield snapshot",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      3
+    ],
+    "responses": {
+      "get_round_result": {
+        "retval": "AAAAEQAAAAEAAAADAAAADwAAAAplbGltaW5hdGVkAAAAAAADAAAABAAAAA8AAAAJc3Vydml2b3JzAAAAAAAAAwAAAAIAAAAPAAAADnlpZWxkX3NuYXBzaG90AAAAAAAKAAAAAAAAAAAAAAAAAAAANw=="
+      },
+      "get_yield_snapshot": {
+        "retval": "AAAAAQ=="
+      }
+    },
+    "expected": {
+      "value": {
+        "eliminated": {
+          "$bigint": "4"
+        },
+        "survivors": {
+          "$bigint": "2"
+        },
+        "yieldSnapshot": {
+          "$bigint": "55"
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getRoundResult",
+    "case": "unresolved round is null",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      3
+    ],
+    "responses": {
+      "get_round_result": {
+        "retval": "AAAAAQ=="
+      }
+    },
+    "expected": {
+      "value": null
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getRoundResult",
+    "case": "malformed result throws",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      3
+    ],
+    "responses": {
+      "get_round_result": {
+        "retval": "AAAAEQAAAAEAAAABAAAADwAAAAlzdXJ2aXZvcnMAAAAAAAADAAAAAg=="
+      },
+      "get_yield_snapshot": {
+        "retval": "AAAAAQ=="
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "OnChainReadError",
+        "message": "On-chain read failed for get_round_result on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526: malformed RoundResult ScVal"
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getRoundResult",
+    "case": "failed yield snapshot throws",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      3
+    ],
+    "responses": {
+      "get_round_result": {
+        "retval": "AAAAEQAAAAEAAAACAAAADwAAAAplbGltaW5hdGVkAAAAAAADAAAABAAAAA8AAAAJc3Vydml2b3JzAAAAAAAAAwAAAAI="
+      },
+      "get_yield_snapshot": {
+        "throw": "ECONNRESET"
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "OnChainReadError",
+        "message": "On-chain read failed for get_round_result on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526: ECONNRESET"
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "readGameState",
+    "case": "verified",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "game_state": {
+        "retval": "AAAADwAAAApJblByb2dyZXNzAAA="
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "verified",
+        "value": "InProgress",
+        "provenance": {
+          "functionName": "game_state",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": false
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "readGameState",
+    "case": "transport failure is unavailable and retryable",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "game_state": {
+        "throw": "ECONNRESET"
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "unavailable",
+        "provenance": {
+          "functionName": "game_state",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": true
+        },
+        "error": {
+          "code": "transport",
+          "message": "ECONNRESET"
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "readGameState",
+    "case": "simulation error is unavailable and not retryable",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "game_state": {
+        "error": "host invocation failed"
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "unavailable",
+        "provenance": {
+          "functionName": "game_state",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": false
+        },
+        "error": {
+          "code": "simulation_error",
+          "message": "Simulation error for game_state: host invocation failed"
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "readGameState",
+    "case": "missing result is unavailable",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "game_state": {
+        "noResult": true
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "unavailable",
+        "provenance": {
+          "functionName": "game_state",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": true
+        },
+        "error": {
+          "code": "no_result",
+          "message": "Simulation returned no result for game_state"
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "readPlayerCount",
+    "case": "zero is a verified value",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_player_count": {
+        "retval": "AAAAAwAAAAA="
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "verified",
+        "value": 0,
+        "provenance": {
+          "functionName": "get_player_count",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": false
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "readPlayerCount",
+    "case": "failure is never zero",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_player_count": {
+        "throw": "ECONNRESET"
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "unavailable",
+        "provenance": {
+          "functionName": "get_player_count",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": true
+        },
+        "error": {
+          "code": "transport",
+          "message": "ECONNRESET"
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "readPlayers",
+    "case": "roster",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_players": {
+        "retval": "AAAAEAAAAAEAAAABAAAAEgAAAAAAAAAAYvwdC9CRsrYcDdZWNGsqaNfTR8bywsjubQRHAlb8Bfc="
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "verified",
+        "value": [
+          "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H"
+        ],
+        "provenance": {
+          "functionName": "get_players",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": false
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "readPlayers",
+    "case": "empty roster is verified",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_players": {
+        "retval": "AAAAEAAAAAEAAAAA"
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "verified",
+        "value": [],
+        "provenance": {
+          "functionName": "get_players",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": false
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getActivePlayerIds",
+    "case": "keeps only active players",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_players": {
+        "retval": "AAAAEAAAAAEAAAACAAAAEAAAAAEAAAACAAAAEgAAAAAAAAAAYvwdC9CRsrYcDdZWNGsqaNfTR8bywsjubQRHAlb8BfcAAAARAAAAAQAAAAEAAAAPAAAABmFjdGl2ZQAAAAAAAAAAAAEAAAAQAAAAAQAAAAIAAAASAAAAAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAAAAEQAAAAEAAAABAAAADwAAAAZhY3RpdmUAAAAAAAAAAAAA"
+      }
+    },
+    "expected": {
+      "value": [
+        "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H"
+      ]
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getActivePlayerIds",
+    "case": "failure throws instead of an empty list",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_players": {
+        "throw": "ECONNRESET"
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "OnChainReadError",
+        "message": "On-chain read failed for get_players on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526: ECONNRESET"
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getWinner",
+    "case": "winner",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_winner": {
+        "retval": "AAAAEgAAAAAAAAAAYvwdC9CRsrYcDdZWNGsqaNfTR8bywsjubQRHAlb8Bfc="
+      }
+    },
+    "expected": {
+      "value": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H"
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getWinner",
+    "case": "unset winner is null",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_winner": {
+        "retval": "AAAAAQ=="
+      }
+    },
+    "expected": {
+      "value": null
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getWinner",
+    "case": "failure throws instead of null",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_winner": {
+        "error": "host invocation failed"
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "OnChainReadError",
+        "message": "On-chain read failed for get_winner on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526: Simulation error for get_winner: host invocation failed"
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getOracleContract",
+    "case": "oracle address",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_oracle_contract": {
+        "retval": "AAAAEgAAAAECAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=="
+      }
+    },
+    "expected": {
+      "value": "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ"
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getOracleContract",
+    "case": "failure throws",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_oracle_contract": {
+        "error": "host invocation failed"
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "OnChainReadError",
+        "message": "On-chain read failed for get_oracle_contract on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526: Simulation error for get_oracle_contract: host invocation failed"
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getPoolConfig",
+    "case": "full config",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_pool_config": {
+        "retval": "AAAAEQAAAAEAAAAKAAAADwAAAAllbnRyeV9mZWUAAAAAAAAKAAAAAAAAAAAAAAAAAExLQAAAAA8AAAAHZmFjdG9yeQAAAAASAAAAAQMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAAAADwAAAAttYXhfcGxheWVycwAAAAADAAAAQAAAAA8AAAALbWluX3BsYXllcnMAAAAAAwAAAAIAAAAPAAAAD29yYWNsZV9jb250cmFjdAAAAAASAAAAAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAAAADwAAAAdwb29sX2lkAAAAAAMAAAAHAAAADwAAAA5yb3VuZF9kdXJhdGlvbgAAAAAABQAAAAAAAAAeAAAADwAAAAtzdGFrZV90b2tlbgAAAAASAAAAAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAAAADwAAAA5zdGFydF9kZWFkbGluZQAAAAAABQAAAABlU/EAAAAADwAAAAt5aWVsZF92YXVsdAAAAAASAAAAAQMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD"
+      }
+    },
+    "expected": {
+      "value": {
+        "stakeToken": "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ",
+        "yieldVault": "CABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGCK3",
+        "entryFee": {
+          "$bigint": "5000000"
+        },
+        "oracleContract": "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ",
+        "minPlayers": 2,
+        "maxPlayers": 64,
+        "roundDuration": 30,
+        "startDeadline": 1700000000,
+        "factory": "CABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGCK3",
+        "poolId": 7
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getPoolConfig",
+    "case": "malformed config throws",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_pool_config": {
+        "retval": "AAAAAQ=="
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "OnChainReadError",
+        "message": "On-chain read failed for get_pool_config on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526: malformed PoolConfigView"
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getPoolConfig",
+    "case": "failure throws",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_pool_config": {
+        "throw": "ECONNRESET"
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "OnChainReadError",
+        "message": "On-chain read failed for get_pool_config on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526: ECONNRESET"
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "readPlayerStatus",
+    "case": "player status",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H"
+    ],
+    "responses": {
+      "get_player_status": {
+        "retval": "AAAAEQAAAAEAAAAKAAAADwAAAAZhY3RpdmUAAAAAAAAAAAABAAAADwAAAAljb21taXR0ZWQAAAAAAAAAAAAAAAAAAA8AAAANY3VycmVudF9yb3VuZAAAAAAAAAMAAAACAAAADwAAABBlbGltaW5hdGVkX3JvdW5kAAAAAQAAAA8AAAASZWxpbWluYXRpb25fcmVhc29uAAAAAAAQAAAAAQAAAAEAAAAPAAAADU5vdEVsaW1pbmF0ZWQAAAAAAAAPAAAABmpvaW5lZAAAAAAAAAAAAAEAAAAPAAAABXBoYXNlAAAAAAAAEAAAAAEAAAABAAAADwAAAAZDb21taXQAAAAAAA8AAAAOcmVmdW5kX2NsYWltZWQAAAAAAAAAAAAAAAAADwAAAAhyZXZlYWxlZAAAAAAAAAAAAAAADwAAAAZ3aW5uZXIAAAAAAAAAAAAA"
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "verified",
+        "value": {
+          "joined": true,
+          "active": true,
+          "committed": false,
+          "revealed": false,
+          "eliminatedRound": null,
+          "eliminationReason": "NotEliminated",
+          "refundClaimed": false,
+          "winner": false,
+          "currentRound": 2,
+          "phase": "Commit"
+        },
+        "provenance": {
+          "functionName": "get_player_status",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": false
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "readPlayerStatus",
+    "case": "invalid address is unavailable",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      "not-an-address"
+    ],
+    "responses": {},
+    "expected": {
+      "value": {
+        "outcome": "unavailable",
+        "provenance": {
+          "functionName": "get_player_status",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": true
+        },
+        "error": {
+          "code": "unknown",
+          "message": "Unsupported address type: not-an-address"
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "readTotalYield",
+    "case": "yield",
+    "args": [
+      "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ"
+    ],
+    "responses": {
+      "get_total_yield": {
+        "retval": "AAAACgAAAAAAAAAAAAAAAAAABNI="
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "verified",
+        "value": 1234,
+        "provenance": {
+          "functionName": "get_total_yield",
+          "contractId": "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": false
+        }
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getSnapshotOrThrow",
+    "case": "three-option arena",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ"
+    ],
+    "responses": {
+      "get_player_count": {
+        "retval": "AAAAAwAAAAw="
+      },
+      "game_state": {
+        "retval": "AAAADwAAAARPcGVu"
+      },
+      "get_total_yield": {
+        "retval": "AAAACgAAAAAAAAAAAAAAAAAAAfQ="
+      },
+      "get_option_count": {
+        "retval": "AAAAAwAAAAM="
+      }
+    },
+    "expected": {
+      "value": {
+        "playerCount": 12,
+        "gameState": "Open",
+        "yieldAccrued": 500,
+        "optionCount": 3
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getSnapshotOrThrow",
+    "case": "missing option count falls back to 2",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ"
+    ],
+    "responses": {
+      "get_player_count": {
+        "retval": "AAAAAwAAAAw="
+      },
+      "game_state": {
+        "retval": "AAAADwAAAARPcGVu"
+      },
+      "get_total_yield": {
+        "retval": "AAAACgAAAAAAAAAAAAAAAAAAAfQ="
+      },
+      "get_option_count": {
+        "error": "host invocation failed"
+      }
+    },
+    "expected": {
+      "value": {
+        "playerCount": 12,
+        "gameState": "Open",
+        "yieldAccrued": 500,
+        "optionCount": 2
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getSnapshotOrThrow",
+    "case": "any other failure throws",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ"
+    ],
+    "responses": {
+      "get_player_count": {
+        "retval": "AAAAAwAAAAw="
+      },
+      "game_state": {
+        "throw": "ECONNRESET"
+      },
+      "get_total_yield": {
+        "retval": "AAAACgAAAAAAAAAAAAAAAAAAAfQ="
+      },
+      "get_option_count": {
+        "retval": "AAAAAwAAAAI="
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "Error",
+        "message": "ECONNRESET"
+      }
+    }
+  },
+  {
+    "reader": "arena",
+    "method": "getSnapshots",
+    "case": "no arenas needs no RPC",
+    "args": [
+      [],
+      "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ"
+    ],
+    "responses": {},
+    "expected": {
+      "value": {
+        "ledgerSequence": 0,
+        "snapshots": []
+      }
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "isTokenSupported",
+    "case": "supported",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ"
+    ],
+    "responses": {
+      "is_token_supported": {
+        "retval": "AAAAAAAAAAE="
+      }
+    },
+    "expected": {
+      "value": true
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "isTokenSupported",
+    "case": "invalid address throws a read error",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      "bad"
+    ],
+    "responses": {},
+    "expected": {
+      "error": {
+        "name": "OnChainReadError",
+        "message": "On-chain read failed for is_token_supported on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526: Unsupported address type: bad"
+      }
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "isVaultApproved",
+    "case": "not approved",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ"
+    ],
+    "responses": {
+      "is_approved_vault": {
+        "retval": "AAAAAAAAAAA="
+      }
+    },
+    "expected": {
+      "value": false
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "isOracleApproved",
+    "case": "failure throws instead of false",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ"
+    ],
+    "responses": {
+      "is_approved_oracle": {
+        "throw": "ECONNRESET"
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "OnChainReadError",
+        "message": "On-chain read failed for is_approved_oracle on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526: ECONNRESET"
+      }
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "getActivePoolCount",
+    "case": "count",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H"
+    ],
+    "responses": {
+      "get_active_pool_count": {
+        "retval": "AAAAAwAAAAM="
+      }
+    },
+    "expected": {
+      "value": 3
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "getMaxActivePools",
+    "case": "cap",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_max_active_pools": {
+        "retval": "AAAAAwAAAAo="
+      }
+    },
+    "expected": {
+      "value": 10
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "getMaxActivePools",
+    "case": "failure throws",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "get_max_active_pools": {
+        "error": "host invocation failed"
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "OnChainReadError",
+        "message": "On-chain read failed for get_max_active_pools on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526: Simulation error for get_max_active_pools: host invocation failed"
+      }
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "getArenaPage",
+    "case": "page",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      0,
+      50
+    ],
+    "responses": {
+      "get_arenas": {
+        "retval": "AAAAEAAAAAEAAAACAAAAEQAAAAEAAAAGAAAADwAAAA1hcmVuYV9hZGRyZXNzAAAAAAAAEgAAAAEDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwAAAA8AAAAKY3JlYXRlZF9hdAAAAAAABQAAAABlU/EAAAAADwAAAAllbnRyeV9mZWUAAAAAAAAKAAAAAAAAAAAAAAAAAAAB9AAAAA8AAAAEaG9zdAAAABIAAAAAAAAAAGL8HQvQkbK2HA3WVjRrKmjX00fG8sLI7m0ERwJW/AX3AAAADwAAAAdwb29sX2lkAAAAAAMAAAABAAAADwAAAAZzdGF0dXMAAAAAABAAAAABAAAAAQAAAA8AAAAGQWN0aXZlAAAAAAARAAAAAQAAAAYAAAAPAAAADWFyZW5hX2FkZHJlc3MAAAAAAAASAAAAAQMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAAAADwAAAApjcmVhdGVkX2F0AAAAAAAFAAAAAGVT8QAAAAAPAAAACWVudHJ5X2ZlZQAAAAAAAAoAAAAAAAAAAAAAAAAAAAH0AAAADwAAAARob3N0AAAAEgAAAAAAAAAAYvwdC9CRsrYcDdZWNGsqaNfTR8bywsjubQRHAlb8BfcAAAAPAAAAB3Bvb2xfaWQAAAAAAwAAAAIAAAAPAAAABnN0YXR1cwAAAAAAEAAAAAEAAAABAAAADwAAAAlDYW5jZWxsZWQAAAA="
+      }
+    },
+    "expected": {
+      "value": [
+        {
+          "arenaAddress": "CABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGCK3",
+          "poolId": 1,
+          "host": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
+          "entryFee": {
+            "$bigint": "500"
+          },
+          "status": "Active",
+          "createdAt": 1700000000
+        },
+        {
+          "arenaAddress": "CABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGCK3",
+          "poolId": 2,
+          "host": "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H",
+          "entryFee": {
+            "$bigint": "500"
+          },
+          "status": "Cancelled",
+          "createdAt": 1700000000
+        }
+      ]
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "getArenaPage",
+    "case": "past the end",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      50,
+      50
+    ],
+    "responses": {
+      "get_arenas": {
+        "retval": "AAAAEAAAAAEAAAAA"
+      }
+    },
+    "expected": {
+      "value": []
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "getArenaPage",
+    "case": "transport failure",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      0,
+      50
+    ],
+    "responses": {
+      "get_arenas": {
+        "throw": "ECONNRESET"
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "FactoryReadError",
+        "message": "Factory arena read failed: get_arenas(0, 50) simulation failed on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526 (ECONNRESET)"
+      }
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "getArenaPage",
+    "case": "simulation error",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      0,
+      50
+    ],
+    "responses": {
+      "get_arenas": {
+        "error": "host invocation failed"
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "FactoryReadError",
+        "message": "Factory arena read failed: get_arenas(0, 50) simulation failed on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526 (Simulation error for get_arenas: host invocation failed)"
+      }
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "getArenaPage",
+    "case": "non-array result",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      0,
+      50
+    ],
+    "responses": {
+      "get_arenas": {
+        "retval": "AAAAAwAAACo="
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "FactoryReadError",
+        "message": "Factory arena read failed: get_arenas(0, 50) returned a non-array result"
+      }
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "getArenaPage",
+    "case": "invalid record",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      0,
+      50
+    ],
+    "responses": {
+      "get_arenas": {
+        "retval": "AAAAEAAAAAEAAAABAAAAEQAAAAEAAAAGAAAADwAAAA1hcmVuYV9hZGRyZXNzAAAAAAAAEgAAAAEDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwAAAA8AAAAKY3JlYXRlZF9hdAAAAAAABQAAAABlU/EAAAAADwAAAAllbnRyeV9mZWUAAAAAAAAKAAAAAAAAAAAAAAAAAAAB9AAAAA8AAAAEaG9zdAAAABIAAAAAAAAAAGL8HQvQkbK2HA3WVjRrKmjX00fG8sLI7m0ERwJW/AX3AAAADwAAAAdwb29sX2lkAAAAAAMAAAAAAAAADwAAAAZzdGF0dXMAAAAAABAAAAABAAAAAQAAAA8AAAAGQWN0aXZlAAA="
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "FactoryReadError",
+        "message": "Factory arena read failed: pool_id is not a positive integer: 0"
+      }
+    }
+  },
+  {
+    "reader": "factory",
+    "method": "getArenaPage",
+    "case": "unknown status",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      0,
+      50
+    ],
+    "responses": {
+      "get_arenas": {
+        "retval": "AAAAEAAAAAEAAAABAAAAEQAAAAEAAAAGAAAADwAAAA1hcmVuYV9hZGRyZXNzAAAAAAAAEgAAAAEDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwAAAA8AAAAKY3JlYXRlZF9hdAAAAAAABQAAAABlU/EAAAAADwAAAAllbnRyeV9mZWUAAAAAAAAKAAAAAAAAAAAAAAAAAAAB9AAAAA8AAAAEaG9zdAAAABIAAAAAAAAAAGL8HQvQkbK2HA3WVjRrKmjX00fG8sLI7m0ERwJW/AX3AAAADwAAAAdwb29sX2lkAAAAAAMAAAABAAAADwAAAAZzdGF0dXMAAAAAABAAAAABAAAAAQAAAA8AAAAGUGF1c2VkAAA="
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "FactoryReadError",
+        "message": "Factory arena read failed: status is not a recognized ArenaStatus: Paused"
+      }
+    }
+  },
+  {
+    "reader": "staking",
+    "method": "readPosition",
+    "case": "position",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H"
+    ],
+    "responses": {
+      "get_position": {
+        "retval": "AAAAEQAAAAEAAAACAAAADwAAAAZhbW91bnQAAAAAAAoAAAAAAAAAAAAAAAAAAAPoAAAADwAAAAZzaGFyZXMAAAAAAAoAAAAAAAAAAAAAAAAAAAPe"
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "verified",
+        "value": {
+          "amount": {
+            "$bigint": "1000"
+          },
+          "shares": {
+            "$bigint": "990"
+          }
+        },
+        "provenance": {
+          "functionName": "get_position",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": false
+        }
+      }
+    }
+  },
+  {
+    "reader": "staking",
+    "method": "readPosition",
+    "case": "failure is never a zero position",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+      "GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H"
+    ],
+    "responses": {
+      "get_position": {
+        "throw": "ECONNRESET"
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "unavailable",
+        "provenance": {
+          "functionName": "get_position",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": true
+        },
+        "error": {
+          "code": "transport",
+          "message": "ECONNRESET"
+        }
+      }
+    }
+  },
+  {
+    "reader": "staking",
+    "method": "readTotals",
+    "case": "totals",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "total_staked": {
+        "retval": "AAAACgAAAAAAAAAAAAAAAAAAE4g="
+      },
+      "total_shares": {
+        "retval": "AAAACgAAAAAAAAAAAAAAAAAAEZQ="
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "verified",
+        "value": {
+          "totalStaked": {
+            "$bigint": "5000"
+          },
+          "totalShares": {
+            "$bigint": "4500"
+          }
+        },
+        "provenance": {
+          "functionName": "staking_totals",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": false
+        }
+      }
+    }
+  },
+  {
+    "reader": "staking",
+    "method": "readTotals",
+    "case": "either failure makes the pair unavailable",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "total_staked": {
+        "retval": "AAAACgAAAAAAAAAAAAAAAAAAE4g="
+      },
+      "total_shares": {
+        "throw": "ECONNRESET"
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "unavailable",
+        "provenance": {
+          "functionName": "staking_totals",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": true
+        },
+        "error": {
+          "code": "transport",
+          "message": "ECONNRESET"
+        }
+      }
+    }
+  },
+  {
+    "reader": "staking",
+    "method": "readMinInitialStake",
+    "case": "minimum",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "min_initial_stake": {
+        "retval": "AAAACgAAAAAAAAAAAAAAAAAAAGQ="
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "verified",
+        "value": {
+          "$bigint": "100"
+        },
+        "provenance": {
+          "functionName": "min_initial_stake",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": false
+        }
+      }
+    }
+  },
+  {
+    "reader": "staking",
+    "method": "readMinInitialStake",
+    "case": "non-integer is unavailable",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "min_initial_stake": {
+        "retval": "AAAAAQ=="
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "unavailable",
+        "provenance": {
+          "functionName": "min_initial_stake",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": true
+        },
+        "error": {
+          "code": "unknown",
+          "message": "Expected an integer amount, received object"
+        }
+      }
+    }
+  },
+  {
+    "reader": "staking",
+    "method": "readStorageInventory",
+    "case": "inventory",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "storage_inventory": {
+        "retval": "AAAAEAAAAAEAAAACAAAAEQAAAAEAAAACAAAADwAAAANrZXkAAAAADwAAAAVBRE1JTgAAAAAAAA8AAAAHcHJlc2VudAAAAAAAAAAAAQAAABEAAAABAAAAAgAAAA8AAAADa2V5AAAAAA8AAAAGUEFVU0VEAAAAAAAPAAAAB3ByZXNlbnQAAAAAAAAAAAA="
+      }
+    },
+    "expected": {
+      "value": {
+        "outcome": "verified",
+        "value": [
+          {
+            "key": "ADMIN",
+            "present": true
+          },
+          {
+            "key": "PAUSED",
+            "present": false
+          }
+        ],
+        "provenance": {
+          "functionName": "storage_inventory",
+          "contractId": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+          "network": "Test SDF Network ; September 2015",
+          "ledgerSequence": null,
+          "retryable": false
+        }
+      }
+    }
+  },
+  {
+    "reader": "oracle",
+    "method": "getOracleReading",
+    "case": "reading",
+    "args": [
+      "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ"
+    ],
+    "responses": {
+      "get_oracle_reading": {
+        "retval": "AAAAEQAAAAEAAAADAAAADwAAAAtvYnNlcnZlZF9hdAAAAAAFAAAAAGVT8QAAAAAPAAAACHJhdGVfYnBzAAAAAwAAAakAAAAPAAAADnNvdXJjZV92ZXJzaW9uAAAAAAADAAAAAg=="
+      }
+    },
+    "expected": {
+      "value": {
+        "rateBps": 425,
+        "observedAt": 1700000000,
+        "sourceVersion": 2
+      }
+    }
+  },
+  {
+    "reader": "oracle",
+    "method": "getOracleReading",
+    "case": "older deployment reads as null",
+    "args": [
+      "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ"
+    ],
+    "responses": {
+      "get_oracle_reading": {
+        "error": "host invocation failed"
+      }
+    },
+    "expected": {
+      "value": null
+    }
+  },
+  {
+    "reader": "client",
+    "method": "getContractVersion",
+    "case": "version",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "version": {
+        "retval": "AAAAAwAAAAQ="
+      }
+    },
+    "expected": {
+      "value": 4
+    }
+  },
+  {
+    "reader": "client",
+    "method": "getContractVersion",
+    "case": "failure throws instead of defaulting",
+    "args": [
+      "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526"
+    ],
+    "responses": {
+      "version": {
+        "throw": "ECONNRESET"
+      }
+    },
+    "expected": {
+      "error": {
+        "name": "OnChainReadError",
+        "message": "On-chain read failed for version on CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526: ECONNRESET"
+      }
+    }
+  }
+]

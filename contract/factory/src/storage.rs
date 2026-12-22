@@ -54,6 +54,16 @@ pub enum DataKey {
     /// integration — created, but not yet finished or cancelled.
     LiveUse(RegistryKind, Address),
     StorageVersion,
+    /// #1924: Account allowed to push refunds on every arena, besides the admin.
+    RefundKeeper,
+    /// #1925: Neutral account that hosts every 1v1 challenge arena.
+    ChallengeHost,
+    /// #1971: Bond token, tier table and unbonding delay.
+    BondConfig,
+    /// #1971: A creator's bond.
+    CreatorBond(Address),
+    /// #1971: Sum of every bond held, active and unbonding.
+    BondedTotal,
 }
 
 #[contracttype]
@@ -118,6 +128,31 @@ impl FactoryStorage {
             .persistent()
             .get(&DataKey::Admin)
             .ok_or(FactoryError::NotInitialized)
+    }
+
+    pub fn save_refund_keeper(env: &Env, keeper: Option<Address>) {
+        match keeper {
+            Some(keeper) => env
+                .storage()
+                .instance()
+                .set(&DataKey::RefundKeeper, &keeper),
+            None => env.storage().instance().remove(&DataKey::RefundKeeper),
+        }
+    }
+
+    pub fn load_refund_keeper(env: &Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::RefundKeeper)
+    }
+
+    pub fn save_challenge_host(env: &Env, host: Option<Address>) {
+        match host {
+            Some(host) => env.storage().instance().set(&DataKey::ChallengeHost, &host),
+            None => env.storage().instance().remove(&DataKey::ChallengeHost),
+        }
+    }
+
+    pub fn load_challenge_host(env: &Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::ChallengeHost)
     }
 
     pub fn save_pending_admin(env: &Env, admin: &Address) {
@@ -670,5 +705,19 @@ impl FactoryStorage {
         let key = DataKey::LiveUse(kind.clone(), address.clone());
         Self::extend_persistent_ttl(env, &key);
         env.storage().persistent().get(&key).unwrap_or(0)
+    }
+
+    pub fn load_bonded_total(env: &Env) -> i128 {
+        Self::extend_persistent_ttl(env, &DataKey::BondedTotal);
+        env.storage().persistent().get(&DataKey::BondedTotal).unwrap_or(0)
+    }
+
+    pub fn adjust_bonded_total(env: &Env, delta: i128) -> Result<(), FactoryError> {
+        let total = Self::load_bonded_total(env)
+            .checked_add(delta)
+            .ok_or(FactoryError::ArithmeticOverflow)?;
+        env.storage().persistent().set(&DataKey::BondedTotal, &total);
+        Self::extend_persistent_ttl(env, &DataKey::BondedTotal);
+        Ok(())
     }
 }

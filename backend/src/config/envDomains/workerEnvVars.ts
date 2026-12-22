@@ -149,6 +149,13 @@ export const workerEnvVars = {
     default: "60000",
     schema: int(1),
   },
+  WIND_DOWN_KEEPER_INTERVAL_MS: {
+    section: "Workers",
+    description:
+      "Interval between scans that wind down live arenas whose vault, oracle or token was disabled in the factory registry (#1973). The keeper signs with ARENA_ADMIN_SECRET.",
+    default: "60000",
+    schema: int(1),
+  },
   JACKPOT_AWARD_BATCH_LIMIT: {
     section: "Workers",
     description: "Maximum jackpot awards claimed per payout batch (#1903).",

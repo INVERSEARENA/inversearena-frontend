@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction, RequestHandler } from "express";
-import { AuditLogModel } from "../db/models/auditLog.model";
+import { AuditLogModel } from "../repositories/mongoModels";
 import type { AuditActor, AuditResource } from "../types/admin";
 import { logger } from "../utils/logger";
 import { PAYLOAD_LIMITS, findPayloadLimitViolation } from "../validation/payloadLimits";

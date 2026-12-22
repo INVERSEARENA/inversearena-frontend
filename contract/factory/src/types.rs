@@ -1,4 +1,4 @@
-use soroban_sdk::{Address, BytesN, Symbol, contracterror, contracttype};
+use soroban_sdk::{Address, BytesN, Symbol, Vec, contracterror, contracttype};
 
 /// Schema-level limits for untrusted, size-variable inputs (#1455).
 ///
@@ -31,6 +31,8 @@ pub struct PoolConfig {
     /// Number of supported choices. `2` preserves the binary arena rules;
     /// `3` enables the third minority option.
     pub option_count: u32,
+    /// Gives every player one automatic save from elimination.
+    pub extra_life_enabled: bool,
 }
 
 /// The vault settings `create_pool` checks a pool against (#1634).
@@ -176,4 +178,43 @@ pub enum FactoryError {
     /// The entry is not approved, so it cannot be reactivated (#1688).
     IntegrationNotApproved = 26,
     MigrationPending = 27,
+    /// No neutral host is configured to run 1v1 challenges (#1925).
+    ChallengesDisabled = 28,
+    /// Bond tiers out of order, a zero tier, too many tiers, an unbonding
+    /// delay over the cap, or a token change while bonds are held (#1971).
+    InvalidBondConfig = 29,
+    /// No bond token is configured yet (#1971).
+    BondsDisabled = 30,
+    /// Unbonding would drop the creator below the tier their active pools
+    /// need (#1971).
+    BondInUse = 31,
+    /// The unbonding delay has not passed yet (#1971).
+    BondLocked = 32,
+}
+
+/// One creator bond tier (#1971): a bond of at least `min_bond` allows
+/// `max_active_pools` active pools.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BondTier {
+    pub min_bond: i128,
+    pub max_active_pools: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BondConfig {
+    pub token: Address,
+    pub tiers: Vec<BondTier>,
+    pub unbonding_delay: u64,
+}
+
+/// A creator's bond (#1971). `amount` counts toward a tier;
+/// `unbonding_amount` is waiting for `unlock_at` to be withdrawn.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CreatorBond {
+    pub amount: i128,
+    pub unbonding_amount: i128,
+    pub unlock_at: u64,
 }

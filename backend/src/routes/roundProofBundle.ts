@@ -7,12 +7,12 @@
  */
 
 import { Router, type RequestHandler } from "express";
-import { prisma } from "../db/prisma";
+import { withPrisma } from "../services/boundServices";
 import {
   RoundProofBundleService,
   RoundNotResolvedError,
   RoundProofBundleUnavailableError,
-} from "../services/roundProofBundleService";
+} from "../proof/roundProofBundleService";
 import { apiError } from "../utils/apiError";
 import { asyncHandler } from "../middleware/validate";
 import { cacheMiddleware } from "../middleware/cache";
@@ -20,7 +20,7 @@ import { CacheKeys, cacheTTL } from "../cache/cacheService";
 
 export function createRoundProofBundleRouter(
   authMiddleware: RequestHandler,
-  proofBundleService: RoundProofBundleService = new RoundProofBundleService(prisma),
+  proofBundleService: RoundProofBundleService = withPrisma(RoundProofBundleService)(),
 ): Router {
   const router = Router();
 

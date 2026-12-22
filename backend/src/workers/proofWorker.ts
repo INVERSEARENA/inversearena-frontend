@@ -7,13 +7,12 @@ import { logger } from "../utils/logger";
  */
 
 import { Worker, type Job } from 'bullmq';
+import { env } from '../config/env';
 import { PrismaClient } from '@prisma/client';
 import type { ProofGenerationJob, ProofGenerationResult } from '../types/proof';
-import { AsyncProofBundleService } from '../services/asyncProofBundleService';
-import { AsyncProofEvidenceService } from '../services/asyncProofEvidenceService';
-import { ProofStorageService } from '../services/proofStorageService';
+import { ProofService } from '../proof/proofService';
+import { ProofStorageService } from '../proof/storage';
 import { PROOF_QUEUE } from '../queues/proofQueue';
-import { workerJobsPending } from '../utils/metrics';
 
 export interface ProofWorkerConfig {
   concurrency?: number;
@@ -26,12 +25,11 @@ export function startProofWorker(
 ): Worker<ProofGenerationJob> {
   const {
     concurrency = 2, // Low concurrency for CPU-intensive hashing
-    redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379',
+    redisUrl = env.REDIS_URL ?? 'redis://localhost:6379',
   } = config;
 
   const storage = new ProofStorageService();
-  const bundleService = new AsyncProofBundleService(prisma, storage);
-  const evidenceService = new AsyncProofEvidenceService(prisma, storage, bundleService);
+  const proofs = new ProofService(prisma, storage);
 
   logger.info(`[ProofWorker] Starting with concurrency: ${concurrency}`);
 
@@ -47,11 +45,7 @@ export function startProofWorker(
       const startTime = Date.now();
 
       try {
-        // Generate proof bundle
-        const bundle = await bundleService.generateProofBundle(roundId);
-
-        // Generate evidence for all players
-        const evidenceHashes = await evidenceService.generateAllEvidence(roundId);
+        const { bundle, evidenceHashes } = await proofs.generateAll(roundId);
 
         // Get storage stats
         const stats = await storage.getStats();
@@ -83,15 +77,6 @@ export function startProofWorker(
       concurrency,
     }
   );
-
-  // Track pending jobs
-  worker.on('active', async () => {
-    const counts = await worker.getJobCounts('active', 'waiting');
-    workerJobsPending.set(
-      { job_type: 'proof' },
-      counts.active + counts.waiting
-    );
-  });
 
   // Handle completed jobs
   worker.on('completed', (job: Job<ProofGenerationJob>, result: ProofGenerationResult) => {

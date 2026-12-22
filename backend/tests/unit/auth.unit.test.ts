@@ -3,6 +3,7 @@ import assert from "node:assert";
 import jwt from "jsonwebtoken";
 import { Keypair } from "@stellar/stellar-sdk";
 import { AuthService } from "../../src/services/authService";
+import { verifyToken } from "../../src/config/tokenSigning";
 import { NonceModel } from "../../src/db/models/nonce.model";
 import { UserModel } from "../../src/db/models/user.model";
 import { RefreshTokenModel } from "../../src/db/models/refreshToken.model";
@@ -188,7 +189,7 @@ test("AuthService.refreshTokens: valid token with rotation", async () => {
   assert.ok(result.accessToken);
   assert.ok(result.refreshToken);
 
-  const decodedAccess = jwt.verify(result.accessToken, secret) as any;
+  const decodedAccess = verifyToken("access", result.accessToken) as any;
   assert.strictEqual(decodedAccess.sub, userId);
   assert.strictEqual(decodedAccess.type, "access");
   assert.ok(decodedAccess.jti, "rotated access token must include a jti");

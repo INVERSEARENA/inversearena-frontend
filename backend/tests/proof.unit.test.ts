@@ -1,5 +1,5 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
-import { ProofStorageService } from '../src/services/proofStorageService';
+import { ProofStorageService } from '../src/proof/storage';
 import type { ProofBundle, DisputeEvidence } from '../src/types/proof';
 
 describe('ProofStorageService', () => {

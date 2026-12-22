@@ -3,7 +3,7 @@
 This document summarizes the live architecture of the repository as implemented in the current codebase.
 
 ## 1. System Overview
-
+ 
 ```mermaid
 flowchart TD
   U[Player / Admin Browser] --> F[Frontend: Next.js App]
@@ -233,3 +233,17 @@ A module that nothing in production imports is removed unless it is recent work 
 - [`backend/src/services/paymentService.ts`](backend/src/services/paymentService.ts)
 - [`frontend/src/app/arena/page.tsx`](frontend/src/app/arena/page.tsx)
 - [`frontend/src/features/arena/hooks/useArenaStream.ts`](frontend/src/features/arena/hooks/useArenaStream.ts)
+
+
+## 9. Payout Pipeline
+
+```mermaid
+flowchart LR
+  plan["plan (pure, payouts/stages.ts)"] --> build["build (StellarPayoutBuilder)"]
+  build --> sign["sign (Signer)"]
+  sign --> submit["submit (Submitter)"]
+  submit --> reconcile["reconcile (txReconciler)"]
+  reconcile -. "status writes" .-> sm["TransactionStateMachine"]
+```
+
+Stages are named by `PAYOUT_STAGES`. Payout status writes are meant to go through `TransactionStateMachine`; the migration of the remaining direct writes is still open (#1943).

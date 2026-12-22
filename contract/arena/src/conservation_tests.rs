@@ -218,6 +218,7 @@ impl World {
                 round_duration: ROUND,
                 start_deadline: world.env.ledger().timestamp() + 86_400,
                 option_count: 2,
+                extra_life_enabled: false,
             };
             let arena = world
                 .factory

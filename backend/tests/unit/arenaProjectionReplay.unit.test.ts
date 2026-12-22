@@ -1,6 +1,6 @@
 /**
- * Unit tests for the checkpointed replay engine (#1382). `onChainReader`'s
- * RPC-facing `getArenaEvents` is mocked (no real Soroban RPC in unit
+ * Unit tests for the checkpointed replay engine (#1382). The
+ * RPC-facing `ArenaReader.getEvents` is mocked (no real Soroban RPC in unit
  * tests); the checkpoint store runs against the real Postgres test DB, the
  * same way `arenaProjectionCheckpointStore.unit.test.ts` does, since the
  * behavior under test — restart-mid-replay safety, lease guarding,
@@ -8,16 +8,8 @@
  */
 import { jest } from "@jest/globals";
 
-jest.mock("../../src/services/onChainReader", () => {
-  const actual = jest.requireActual("../../src/services/onChainReader") as object;
-  return {
-    ...actual,
-    getArenaEvents: jest.fn(),
-  };
-});
-
 import { PrismaClient } from "@prisma/client";
-import { getArenaEvents } from "../../src/services/onChainReader";
+import { ArenaReader } from "../../src/services/chain/arenaReader";
 import {
   replayArenaProjection,
   DEFAULT_MAX_RETRIES,
@@ -28,7 +20,7 @@ import type { ArenaProjectionEvent } from "../../src/services/projection/arenaEv
 
 const prisma = new PrismaClient();
 const store = new ArenaProjectionCheckpointStore(prisma);
-const mockGetArenaEvents = getArenaEvents as jest.MockedFunction<typeof getArenaEvents>;
+const mockGetArenaEvents = jest.spyOn(ArenaReader.prototype, "getEvents");
 
 // This backend's stellarConfig test defaults (see test/setup.ts / stellarConfig.ts)
 // fall back to the testnet passphrase when STELLAR_NETWORK_PASSPHRASE is unset

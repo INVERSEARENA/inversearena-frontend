@@ -1,9 +1,8 @@
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
-import { clanService } from "../services/clanService";
+import { ClanError, clanService } from "../services/clanService";
 import { apiError } from "../utils/apiError";
-import type { Request } from "express";
 import { cacheMiddleware } from "../middleware/cache";
 import { publicCache } from "../middleware/cachePolicy";
 
@@ -26,22 +25,18 @@ const LeaderboardSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
-interface AuthRequest extends Request {
-  wallet?: string;
-}
-
 export function createClansRouter(requireAuth: RequestHandler) {
   const router = Router();
 
   router.post(
     "/",
     requireAuth,
-    asyncHandler(async (req: AuthRequest, res) => {
+    asyncHandler(async (req, res) => {
       const { name, tag, description } = CreateClanSchema.parse(req.body);
-      const ownerAddress = req.wallet;
+      const ownerAddress = req.user?.walletAddress;
 
       if (!ownerAddress) {
-        return apiError(res, 401, "Unauthorized");
+        throw apiError(401, "UNAUTHORIZED", "Unauthorized");
       }
 
       try {
@@ -57,10 +52,7 @@ export function createClansRouter(requireAuth: RequestHandler) {
           createdAt: clan.createdAt.toISOString(),
         });
       } catch (error) {
-        const err = error as Error;
-        if (err.message.includes("Invalid tag")) {
-          return apiError(res, 400, err.message);
-        }
+        if (error instanceof ClanError) throw apiError(error.status, error.code, error.message);
         throw error;
       }
     }),
@@ -75,7 +67,7 @@ export function createClansRouter(requireAuth: RequestHandler) {
       const clan = await clanService.getClanById(clanId);
 
       if (!clan) {
-        return apiError(res, 404, "Clan not found");
+        throw apiError(404, "CLAN_NOT_FOUND", "Clan not found");
       }
 
       res.json({
@@ -104,7 +96,7 @@ export function createClansRouter(requireAuth: RequestHandler) {
       const clan = await clanService.getClanByTag(tag);
 
       if (!clan) {
-        return apiError(res, 404, "Clan not found");
+        throw apiError(404, "CLAN_NOT_FOUND", "Clan not found");
       }
 
       res.json({
@@ -125,12 +117,12 @@ export function createClansRouter(requireAuth: RequestHandler) {
   router.post(
     "/:clanId/join",
     requireAuth,
-    asyncHandler(async (req: AuthRequest, res) => {
+    asyncHandler(async (req, res) => {
       const { clanId } = req.params;
-      const userId = req.wallet;
+      const userId = req.user?.walletAddress;
 
       if (!userId) {
-        return apiError(res, 401, "Unauthorized");
+        throw apiError(401, "UNAUTHORIZED", "Unauthorized");
       }
 
       try {
@@ -144,10 +136,7 @@ export function createClansRouter(requireAuth: RequestHandler) {
           joinedAt: member.joinedAt.toISOString(),
         });
       } catch (error) {
-        const err = error as Error;
-        if (err.message.includes("not found") || err.message.includes("full") || err.message.includes("already")) {
-          return apiError(res, 400, err.message);
-        }
+        if (error instanceof ClanError) throw apiError(error.status, error.code, error.message);
         throw error;
       }
     }),
@@ -156,22 +145,19 @@ export function createClansRouter(requireAuth: RequestHandler) {
   router.post(
     "/:clanId/leave",
     requireAuth,
-    asyncHandler(async (req: AuthRequest, res) => {
+    asyncHandler(async (req, res) => {
       const { clanId } = req.params;
-      const userId = req.wallet;
+      const userId = req.user?.walletAddress;
 
       if (!userId) {
-        return apiError(res, 401, "Unauthorized");
+        throw apiError(401, "UNAUTHORIZED", "Unauthorized");
       }
 
       try {
         await clanService.leaveClan(clanId, userId);
         res.json({ success: true });
       } catch (error) {
-        const err = error as Error;
-        if (err.message.includes("not a member") || err.message.includes("Cannot leave")) {
-          return apiError(res, 400, err.message);
-        }
+        if (error instanceof ClanError) throw apiError(error.status, error.code, error.message);
         throw error;
       }
     }),
@@ -180,22 +166,19 @@ export function createClansRouter(requireAuth: RequestHandler) {
   router.post(
     "/:clanId/kick/:userId",
     requireAuth,
-    asyncHandler(async (req: AuthRequest, res) => {
+    asyncHandler(async (req, res) => {
       const { clanId, userId } = req.params;
-      const adminId = req.wallet;
+      const adminId = req.user?.walletAddress;
 
       if (!adminId) {
-        return apiError(res, 401, "Unauthorized");
+        throw apiError(401, "UNAUTHORIZED", "Unauthorized");
       }
 
       try {
         await clanService.kickMember(clanId, userId, adminId);
         res.json({ success: true });
       } catch (error) {
-        const err = error as Error;
-        if (err.message.includes("permissions") || err.message.includes("not a member") || err.message.includes("Cannot kick")) {
-          return apiError(res, 403, err.message);
-        }
+        if (error instanceof ClanError) throw apiError(error.status, error.code, error.message);
         throw error;
       }
     }),
@@ -204,13 +187,13 @@ export function createClansRouter(requireAuth: RequestHandler) {
   router.post(
     "/:clanId/members/:userId/role",
     requireAuth,
-    asyncHandler(async (req: AuthRequest, res) => {
+    asyncHandler(async (req, res) => {
       const { clanId, userId } = req.params;
       const { newRole } = UpdateRoleSchema.parse(req.body);
-      const adminId = req.wallet;
+      const adminId = req.user?.walletAddress;
 
       if (!adminId) {
-        return apiError(res, 401, "Unauthorized");
+        throw apiError(401, "UNAUTHORIZED", "Unauthorized");
       }
 
       try {
@@ -221,10 +204,7 @@ export function createClansRouter(requireAuth: RequestHandler) {
           role: updated.role,
         });
       } catch (error) {
-        const err = error as Error;
-        if (err.message.includes("only owner")) {
-          return apiError(res, 403, err.message);
-        }
+        if (error instanceof ClanError) throw apiError(error.status, error.code, error.message);
         throw error;
       }
     }),

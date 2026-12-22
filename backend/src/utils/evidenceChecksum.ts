@@ -5,7 +5,7 @@ import { EVIDENCE_PACKAGE_SCHEMA_VERSION, type DisputeEvidencePackage } from '..
  * Canonical, deterministic JSON stringify: object keys sorted recursively so
  * the same logical package always hashes to the same checksum regardless of
  * property insertion order. Mirrors
- * `services/roundProofBundleService.ts`'s `canonicalStringify` — kept as a
+ * `proof/roundProofBundleService.ts`'s `canonicalStringify` — kept as a
  * separate copy here (rather than a shared import) because this one backs a
  * correctness-critical contract shared with the standalone support verifier
  * script (`scripts/verify-evidence-package.ts`), which must never drift from

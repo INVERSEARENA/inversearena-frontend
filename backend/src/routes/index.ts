@@ -48,7 +48,7 @@ import type { LeaderboardController } from "../controllers/leaderboard.controlle
 import type { TransactionsController } from "../controllers/transactions.controller";
 import type { TransactionIntentsController } from "../controllers/transactionIntents.controller";
 import type { AuthService } from "../services/authService";
-import type { RoundProofBundleService } from "../services/roundProofBundleService";
+import type { RoundProofBundleService } from "../proof/roundProofBundleService";
 import type { TransactionRepository } from "../repositories/transactionRepository";
 import type { LandingStatsService } from "../services/landingStatsService";
 import type { NetworkStatsService } from "../services/networkStatsService";

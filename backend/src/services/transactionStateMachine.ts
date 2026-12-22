@@ -2,8 +2,25 @@ import type { TransactionRepository } from "../repositories/transactionRepositor
 import { TransactionState } from "../domain/transactionState";
 import { logger } from "../utils/logger";
 
+type TransactionPatch = Parameters<TransactionRepository["update"]>[1];
+type TransactionRecord = Awaited<ReturnType<TransactionRepository["update"]>>;
+
 export class TransactionStateMachine {
   constructor(private transactions: TransactionRepository) {}
+
+  /**
+   * Single writer for payout status changes (#1943). Every payout transition
+   * goes through here so the transition rules live in one place.
+   */
+  transition(
+    transactionId: string,
+    patch: TransactionPatch,
+  ): Promise<TransactionRecord> {
+    return this.transactions.update(transactionId, {
+      ...patch,
+      updatedAt: patch.updatedAt ?? new Date(),
+    });
+  }
 
   async confirmSubmitted(transactionId: string): Promise<TransactionState> {
     const tx = await this.transactions.findById(transactionId);

@@ -98,6 +98,25 @@ error so that older deployments keep booting.
    variables. Switch the sender to the new secret, and optionally have it
    send `x-oracle-key-id`, while the window is open.
 
+## Purpose-bound token keys (#1966)
+
+`JWT_SECRET` is the base keyring for four token purposes: `access`, `refresh`,
+`server-time` and `push-vapid`. The first three derive their own HKDF-SHA256
+subkey with `purpose:<purpose>:<audience>` as info (docs/design and
+`backend/src/config/tokenSigning.ts`), and every token carries mandatory
+`aud` and `typ` claims. Verification runs only through
+`verifyToken(purpose, token)`, which pins `HS256` and checks both claims, so a
+server-time token is rejected as an access token (and the reverse).
+`push-vapid` uses the separate VAPID EC key with `ES256`.
+
+The rotation readiness check for `JWT_SECRET` covers every derived key: the
+same current/previous kid selection and overlap window apply to all purposes,
+and boot logs the effective kid per purpose (`event=token_key_readiness`).
+Legacy access/refresh tokens without `aud`/`typ` stay accepted during the
+rollout window; server-time tokens are short-lived and do not use the legacy
+fallback. Direct `jwt.sign`/`jwt.verify` calls outside
+`src/config/tokenSigning.ts` are rejected by `backend/scripts/check-no-direct-jwt.mjs`.
+
 ## Compatibility
 
 - Tokens without a kid and senders that pass a single webhook secret keep

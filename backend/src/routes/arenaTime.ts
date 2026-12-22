@@ -3,7 +3,7 @@
  * countdowns (#1401). See docs/design/server-time-sync.md.
  *
  * Kept in its own module (rather than inline in routes/arenas.ts) so it
- * has no dependency on arenaService/onChainReader, whose pre-existing
+ * has no dependency on arenaService, whose pre-existing
  * cross-boundary import (see services/serverTimeService.ts's own comment)
  * fails both `tsc --noEmit` and ts-jest module loading — importing this
  * file alone stays testable even while that defect exists elsewhere in

@@ -5,8 +5,10 @@
  * Totals reconcile with per-arena principal, pending claims, and realized rewards.
  */
 
-import { PrismaClient, type Arena, type Round, type Pool } from "@prisma/client";
-import { readOnChainPlayerCount } from "./onChainReader";
+import type { PrismaClient, Arena, Round, Pool } from "@prisma/client";
+import { prisma as defaultPrisma } from "../db/prisma";
+import { getChainReaders } from "./chain";
+import type { ArenaReader } from "./chain/arenaReader";
 import { hasReadValue } from "../types/onChainRead";
 import { playerLimitsService } from "./playerLimitsService";
 
@@ -34,7 +36,24 @@ export interface PortfolioExposure {
 }
 
 export class PortfolioExposureService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(
+    private prisma: PrismaClient = defaultPrisma,
+    private readonly arenaReader: Pick<ArenaReader, "readPlayerCount"> = getChainReaders().arena,
+  ) {}
+
+  /** A user with their elimination and transaction history, newest first (#1515 export). */
+  findActivity(userId: string) {
+    return this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        eliminationLogs: {
+          include: { round: { include: { arena: true } } },
+          orderBy: { eliminatedAt: "desc" },
+        },
+        transactions: { orderBy: { createdAt: "desc" } },
+      },
+    });
+  }
 
   /**
    * Get portfolio-level exposure summary for a user across all active arenas.
@@ -128,7 +147,7 @@ export class PortfolioExposureService {
       let playerCount = 0;
       if (contractAddress) {
         try {
-          const result = await readOnChainPlayerCount(contractAddress);
+          const result = await this.arenaReader.readPlayerCount(contractAddress);
           playerCount = hasReadValue(result)
             ? result.value
             : await this.prisma.pool.count({ where: { arenaId: arena.id } });

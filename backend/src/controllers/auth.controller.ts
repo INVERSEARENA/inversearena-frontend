@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import type { AuthService } from "../services/authService";
-import { UserModel } from "../db/models/user.model";
+import { UserModel } from "../repositories/mongoModels";
 import { apiError } from "../utils/apiError";
 import { describeUserAgent } from "../utils/userAgent";
 import {

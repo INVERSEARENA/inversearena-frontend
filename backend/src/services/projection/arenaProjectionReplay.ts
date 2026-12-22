@@ -2,7 +2,7 @@
  * Checkpointed replay engine for the canonical arena projection (#1382).
  *
  * Orchestrates: claim lease → load checkpoint-or-genesis → fetch paginated
- * event batches via onChainReader.getArenaEvents → fold each batch with the
+ * event batches via ArenaReader.getEvents → fold each batch with the
  * canonical `foldArenaProjectionEvents` → persist the checkpoint after EACH
  * batch → repeat until caught up → release lease.
  *
@@ -12,7 +12,9 @@
 
 import type { PrismaClient } from "@prisma/client";
 import { randomUUID } from "crypto";
-import { getArenaEvents, OnChainReadError } from "../onChainReader";
+import { getChainReaders } from "../chain";
+import type { ArenaReader } from "../chain/arenaReader";
+import { OnChainReadError } from "../chain/contractViewClient";
 import { getStellarConfig } from "../../config/stellarConfig";
 import { logger } from "../../utils/logger";
 import {
@@ -64,6 +66,7 @@ export interface ArenaReplayOptions {
   genesisLedger?: number;
   /** Override the sleep function used between retries (test seam). */
   sleep?: (ms: number) => Promise<void>;
+  arenaReader?: Pick<ArenaReader, "getEvents">;
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -77,6 +80,7 @@ function defaultSleep(ms: number): Promise<void> {
  * replay.
  */
 async function fetchBatchWithRetry(
+  arenaReader: Pick<ArenaReader, "getEvents">,
   contractId: string,
   pagination: { startLedger: number } | { cursor: string },
   batchSize: number,
@@ -86,7 +90,7 @@ async function fetchBatchWithRetry(
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      return await getArenaEvents(contractId, pagination as never, batchSize);
+      return await arenaReader.getEvents(contractId, pagination, batchSize);
     } catch (error) {
       lastError = error;
       if (attempt < maxRetries) {
@@ -128,6 +132,7 @@ export async function replayArenaProjection(
     maxRetries = DEFAULT_MAX_RETRIES,
     genesisLedger,
     sleep = defaultSleep,
+    arenaReader = getChainReaders().arena,
   } = options;
 
   const network = getStellarConfig().networkPassphrase;
@@ -180,7 +185,14 @@ export async function replayArenaProjection(
       const batchStart = Date.now();
       let page;
       try {
-        page = await fetchBatchWithRetry(arenaId, pagination, batchSize, maxRetries, sleep);
+        page = await fetchBatchWithRetry(
+          arenaReader,
+          arenaId,
+          pagination,
+          batchSize,
+          maxRetries,
+          sleep,
+        );
       } catch (error) {
         projectionReplayBatchesTotal.inc({ result: "failure" });
         const message = error instanceof Error ? error.message : String(error);

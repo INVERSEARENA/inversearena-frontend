@@ -819,16 +819,34 @@ function registerDataExportPaths(registry: OpenAPIRegistry): void {
   registry.registerPath({
     method: "get",
     path: "/api/users/me/data-export",
-    summary: "Export all user-linked data (#1739)",
+    summary: "Stream all user-linked data as NDJSON (#1739, #1927)",
     description:
-      "Returns a JSON archive of all off-chain personal data linked to the " +
-      "authenticated user: identity, aliases, watched arenas, notification " +
-      "preferences, push subscriptions, transactions, audit logs.",
+      "Streams all off-chain data linked to the authenticated user: a `header` " +
+      "line, `record` lines grouped by section, and a `complete` line with row " +
+      "counts. If a source fails the stream ends with an `error` line and a " +
+      "broken connection. A file without a `complete` line is not a full export.",
     security: [{ bearerAuth: [] }],
     responses: {
       200: {
-        description: "Data export archive",
-        content: { "application/json": { schema: z.object({}).passthrough() } },
+        description: "Data export archive, one JSON object per line",
+        content: { "application/x-ndjson": { schema: z.string() } },
+      },
+      401: {
+        description: "Unauthorized",
+        content: { "application/json": { schema: ApiErrorSchema } },
+      },
+    },
+  });
+
+  registry.registerPath({
+    method: "get",
+    path: "/api/users/me/data-export/status",
+    summary: "Recent data exports and whether they completed (#1927)",
+    security: [{ bearerAuth: [] }],
+    responses: {
+      200: {
+        description: "The last ten exports, newest first",
+        content: { "application/json": { schema: z.object({ exports: z.array(z.object({}).passthrough()) }) } },
       },
       401: {
         description: "Unauthorized",

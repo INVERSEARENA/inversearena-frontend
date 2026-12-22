@@ -8,7 +8,7 @@
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/validate";
-import { prisma } from "../db/prisma";
+import { withPrisma } from "../services/boundServices";
 import { apiError } from "../utils/apiError";
 import { ArenaSeriesService } from "../services/arenaSeriesService";
 
@@ -32,7 +32,7 @@ const SignInstanceSchema = z.object({
 
 export function createCreatorSeriesRouter(authMiddleware: RequestHandler): Router {
   const router = Router();
-  const service = new ArenaSeriesService(prisma);
+  const service = withPrisma(ArenaSeriesService)();
 
   function getWalletAddress(req: any): string {
     const address = req.user?.walletAddress;

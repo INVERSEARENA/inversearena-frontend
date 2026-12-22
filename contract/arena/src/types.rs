@@ -372,12 +372,6 @@ pub enum ArenaError {
     /// `require_auth` mechanism, which panics rather than returning a Rust error.
     Unauthorized = 1,
 
-    /// Kept for on-chain backward compatibility (discriminant 2). Prefer `InvalidGameState`.
-    CannotCancelStartedGame = 2,
-
-    /// Kept for on-chain backward compatibility (discriminant 3). Prefer `NotInitialized`.
-    NotInitialised = 3,
-
     /// Returned when a player attempts to reveal their choice before the commitment phase has ended
     /// (i.e. before the `commit_deadline` has passed), or when the admin attempts to resolve a round
     /// when the arena is not in the `Active` state.
@@ -581,6 +575,19 @@ pub enum ArenaError {
     /// settlement pool, so accepting it would silently strand the reserve's
     /// funds inside a finished arena.
     InvalidSettlementTopUp = 51,
+
+    /// Returned when joining a 1v1 challenge that was sent to someone else
+    /// (#1925).
+    NotInvited = 52,
+
+    /// Returned by `join_arena`, `join_arena_for` and `start_round` while the
+    /// factory registry lists the arena's vault, oracle or stake token as
+    /// `Disabled` (#1973). The arena can then be wound down with `wind_down`.
+    DependencyDisabled = 53,
+
+    /// Returned by `wind_down` when none of the arena's vault, oracle or
+    /// stake token is `Disabled` (#1973), so there is nothing to wind down.
+    WindDownNotRequired = 54,
 }
 
 /// Stage of the paged `resolve_round` pipeline (#1639).

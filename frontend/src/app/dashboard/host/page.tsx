@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useHostArenas, evaluateHostPreconditions, type HostArena } from "@/features/host/hooks/useHostArenas";
-import { formatCountdown } from "@/shared-d/utils/formatters";
+import { formatCountdown } from "@/shared/lib/formatters";
 
 export function HostDashboard() {
   const { arenas, loading, page, setPage, address } = useHostArenas();

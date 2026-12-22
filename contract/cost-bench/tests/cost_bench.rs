@@ -19,7 +19,7 @@ use rwa_adapter::RwaAdapterClient;
 use soroban_sdk::testutils::{Address as _, Ledger as _};
 use soroban_sdk::token::StellarAssetClient;
 use soroban_sdk::xdr::ToXdr;
-use soroban_sdk::{Address, Bytes, BytesN, Env};
+use soroban_sdk::{Address, Bytes, BytesN, Env, Vec};
 use staking::StakingContractClient;
 
 const ARENA_WASM: &[u8] = include_bytes!("../../target/wasm32v1-none/release/arena.wasm");
@@ -238,6 +238,24 @@ fn cost_bench_arena_refund() {
     let player = b.players[9].clone();
     b.arena.claim_refund(&player);
     record(&b.env, "arena/claim_refund", 10);
+}
+
+/// The backend's batch size (`REFUND_BATCH_SIZE`) is the largest one here, so
+/// this is what keeps it inside the network limits (#1924).
+#[test]
+fn cost_bench_arena_refund_batch() {
+    for n in [1, 10, 20] {
+        let mut b = ArenaBench::new();
+        b.join(n);
+        b.arena.force_cancel_arena();
+        let mut players = Vec::new(&b.env);
+        for player in &b.players {
+            players.push_back(player.clone());
+        }
+        let admin = b.arena.protocol_admin();
+        assert_eq!(b.arena.refund_batch(&admin, &players).len(), n);
+        record(&b.env, "arena/refund_batch", n);
+    }
 }
 
 #[test]

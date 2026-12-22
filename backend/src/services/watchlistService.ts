@@ -19,7 +19,7 @@
  */
 
 import type { PrismaClient } from "@prisma/client";
-import { UserModel } from "../db/models/user.model";
+import { userRepository } from "../repositories/userRepository";
 import { apiError } from "../utils/apiError";
 import { logger } from "../utils/logger";
 import { watchlistOperationsTotal } from "../utils/metrics";
@@ -43,7 +43,7 @@ export class WatchlistService {
    * duplicating the entry.
    */
   async watch(userId: string, arenaId: string): Promise<string[]> {
-    const user = await UserModel.findById(userId).lean();
+    const user = await userRepository.findById(userId);
     if (!user) throw apiError(404, "USER_NOT_FOUND", "User not found");
 
     const current: string[] = (user as { watchedArenaIds?: string[] }).watchedArenaIds ?? [];
@@ -59,11 +59,11 @@ export class WatchlistService {
       throw apiError(409, "WATCHLIST_LIMIT_EXCEEDED", `A watchlist can hold at most ${MAX_WATCHED_ARENAS} arenas`);
     }
 
-    const updated = await UserModel.findByIdAndUpdate(
+    const updated = await userRepository.findByIdAndUpdate(
       userId,
       { $addToSet: { watchedArenaIds: arenaId } },
       { new: true },
-    ).lean();
+    );
 
     watchlistOperationsTotal.inc({ operation: "watch", result: "added" });
     logger.info({ userId, arenaId }, "arena_watched");
@@ -77,7 +77,7 @@ export class WatchlistService {
    * list unchanged rather than erroring.
    */
   async unwatch(userId: string, arenaId: string): Promise<string[]> {
-    const user = await UserModel.findById(userId).lean();
+    const user = await userRepository.findById(userId);
     if (!user) throw apiError(404, "USER_NOT_FOUND", "User not found");
 
     const current: string[] = (user as { watchedArenaIds?: string[] }).watchedArenaIds ?? [];
@@ -86,11 +86,11 @@ export class WatchlistService {
       return current;
     }
 
-    const updated = await UserModel.findByIdAndUpdate(
+    const updated = await userRepository.findByIdAndUpdate(
       userId,
       { $pull: { watchedArenaIds: arenaId } },
       { new: true },
-    ).lean();
+    );
 
     watchlistOperationsTotal.inc({ operation: "unwatch", result: "removed" });
     logger.info({ userId, arenaId }, "arena_unwatched");
@@ -100,7 +100,7 @@ export class WatchlistService {
 
   /** Returns the user's watchlist, oldest-first (insertion order). */
   async list(userId: string): Promise<string[]> {
-    const user = await UserModel.findById(userId).lean();
+    const user = await userRepository.findById(userId);
     if (!user) throw apiError(404, "USER_NOT_FOUND", "User not found");
     return (user as { watchedArenaIds?: string[] }).watchedArenaIds ?? [];
   }

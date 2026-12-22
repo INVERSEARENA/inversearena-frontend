@@ -28,7 +28,8 @@ independently recompute the outputs from the inputs and compare.
 
 | Concern | Owner |
 |---|---|
-| Bundle assembly (read-only, no on-chain calls, no writes) | `RoundProofBundleService` (`backend/src/services/roundProofBundleService.ts`) |
+| Bundle construction (pure: checksum, tally, survivors) | `buildRoundProof` (`backend/src/proof/core.ts`) |
+| Bundle assembly (read-only, no on-chain calls, no writes) | `RoundProofBundleService` (`backend/src/proof/roundProofBundleService.ts`) |
 | Persisting the raw inputs the bundle is assembled from | `RoundService.resolveRound` (`backend/src/services/roundService.ts`), via `RoundMetadata.allActivePlayerIds` |
 | HTTP exposure | `GET /api/rounds/:id/proof-bundle` (`backend/src/routes/roundProofBundle.ts`) |
 | Independent client-side recomputation (the actual "proof" step) | `recomputeSurvivorship` (`frontend/src/shared/lib/stellar/contract-state-parsers.ts`) — **not** the backend |
@@ -223,13 +224,13 @@ handled per §6 (refuse, don't guess).
 
 ## 10. Testing
 
-- **Backend unit** (`backend/test/roundProofBundleService.unit.test.ts`):
+- **Backend unit** (`backend/tests/unit/roundProofBundleService.unit.test.ts`):
   normal minority-wins assembly, AFK-eliminated non-revealers, tie tallies,
   single-player boundary, 500-player maximum-size boundary, idempotency
   under concurrent calls, every failure-behavior row in §6 (not-found,
   not-resolved, legacy-unavailable, missing-resolution, missing-contract-id),
   and both retry-then-succeed and retry-exhausted-then-fail paths.
-- **Backend route** (`backend/tests/roundProofBundle.route.unit.test.ts`,
+- **Backend route** (`backend/tests/unit/roundProofBundle.route.unit.test.ts`,
   `node:test` + `supertest`, run via `tsx --test` per this repo's convention
   for DB/Redis-touching route tests): auth enforcement, each HTTP status
   mapping, and a real Redis-cache-hit assertion (`X-Cache: HIT`, single DB
@@ -275,6 +276,41 @@ handled per §6 (refuse, don't guess).
 - Salted commit-reveal secrecy (`frontend/src/shared/lib/stellar/commit-reveal.ts`)
   is out of scope here — the bundle only ever carries *revealed* choices,
   which are already public on-chain by the time a round resolves.
+
+---
+
+## 12. The proof module (#1940)
+
+All proof code lives in `backend/src/proof/`:
+
+| File | Role |
+|---|---|
+| `backend/src/proof/core.ts` | The only generation code: `buildRoundProof`, `buildProofBundle`, `evidenceBuilder`, `hashArtifact`. Pure; the caller passes the loaded round and the time. |
+| `backend/src/proof/storage.ts` | `ProofStore` port and its Redis-backed `ProofStorageService`. |
+| `backend/src/proof/proofService.ts` | The single orchestration path used by the API and `backend/src/workers/proofWorker.ts`. |
+| `backend/src/proof/roundProofBundleService.ts` | Loads and validates a round for `GET /api/rounds/:id/proof-bundle`, then calls `buildRoundProof`. |
+| `backend/src/proof/disputeEvidenceService.ts` | Player dispute evidence packages, composed from the round proof. |
+
+**Artifact formats.** `RoundProofBundle` is versioned by `version`. The
+content-addressed bundle and evidence artifacts carry `formatVersion`
+(`PROOF_ARTIFACT_FORMAT_VERSION`), which is excluded from the content hash so
+format-1 hashes are unchanged. Golden tests
+(`backend/tests/unit/proofCore.unit.test.ts`) hold the output byte-identical to
+the services this module replaced.
+
+**Queueing.** When the proof router has a queue, a cached artifact is served;
+evidence is derived from a cached bundle; otherwise the request answers
+`202 { jobId, roundId }` and one job per round is queued. Without a queue the
+artifact is generated inline. The proof router and worker are not currently
+mounted by the server.
+
+**Known limits of format 1** (preserved for byte compatibility; fixing either
+needs a new format version):
+
+- The content hash filters nested objects through the top-level key list, so it
+  does not cover `resolution` or the fields inside `playerChoices`.
+- `choiceHash` stringifies `stake`; a `Money` object hashes as `[object Object]`.
+
 # Three-option proof bundles
 
 The proof bundle accepts `option3` revealed choices and an optional

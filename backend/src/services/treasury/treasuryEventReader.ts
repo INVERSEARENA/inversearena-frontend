@@ -5,7 +5,7 @@
  * see that module's doc comment for why the decoding logic lives there
  * (rootDir-safe, independently unit-testable) rather than here. This file
  * owns only the RPC call + pagination, mirroring
- * `onChainReader.ts`'s `getArenaEvents` pagination contract exactly (one RPC
+ * `ArenaReader.getEvents`'s pagination contract exactly (one RPC
  * call per page; batching/looping belongs to the caller).
  *
  * Works for arena contracts and for the fee router. A successful router

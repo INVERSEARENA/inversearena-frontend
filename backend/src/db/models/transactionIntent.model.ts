@@ -1,5 +1,7 @@
 import { Schema, model, type Document } from "mongoose";
+import { env } from "../../config/env";
 import type { IntentKind, IntentStatus, TransactionIntentRecord } from "../../types/transactionIntent";
+import { env } from "../../config/env";
 
 export interface TransactionIntentDocument extends Omit<TransactionIntentRecord, "id"> {
   _id: string;
@@ -8,7 +10,7 @@ export interface TransactionIntentDocument extends Omit<TransactionIntentRecord,
 const TransactionIntentSchema = new Schema<TransactionIntentDocument>(
   {
     _id: { type: String, required: true },
-    network: { type: String, required: true, default: process.env.STELLAR_NETWORK_PASSPHRASE || "Test SDF Network ; September 2015", index: true },
+    network: { type: String, required: true, default: env.STELLAR_NETWORK_PASSPHRASE || "Test SDF Network ; September 2015", index: true },
     idempotencyKey: { type: String, required: true },
     kind: {
       type: String,
@@ -54,6 +56,8 @@ const TransactionIntentSchema = new Schema<TransactionIntentDocument>(
 TransactionIntentSchema.index({ network: 1, idempotencyKey: 1 }, { unique: true });
 TransactionIntentSchema.index({ network: 1, ownerWallet: 1, status: 1 });
 TransactionIntentSchema.index({ network: 1, expiresAt: 1 });
+// Backs the stale-intent sweep's status + expiry predicate (#1953).
+TransactionIntentSchema.index({ network: 1, status: 1, expiresAt: 1 });
 
 export const TransactionIntentModel = model<TransactionIntentDocument>(
   "TransactionIntent",

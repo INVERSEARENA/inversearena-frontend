@@ -74,7 +74,7 @@ confirms:
   calls `invalidateWalletBalances(publicKey)` right after
   `submitSignedTransaction` resolves. This covers stake, join, leave, commit,
   reveal, claim and pool creation.
-- `useTransactionFlow` (`frontend/src/shared-d/hooks/useTransactionFlow.ts`)
+- `useTransactionFlow` (`frontend/src/shared/lib/hooks/useTransactionFlow.ts`)
   does the same once the flow reaches the `confirmed` stage, when it is given
   a `publicKey`.
 
@@ -113,5 +113,5 @@ freshness window and re-reads from Horizon.
 - `frontend/src/shared/lib/stellar/balance-cache.ts` — the cache
 - `frontend/src/shared/lib/stellar/stellar-balance.ts` — the pure Horizon reads
 - `frontend/src/shared/lib/hooks/useTransactionIntent.ts` — invalidation on confirmation
-- `frontend/src/shared-d/hooks/useTransactionFlow.ts` — invalidation on confirmation
+- `frontend/src/shared/lib/hooks/useTransactionFlow.ts` — invalidation on confirmation
 - `frontend/src/features/wallet/components/WalletProvider.tsx` — the consumer

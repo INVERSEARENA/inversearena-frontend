@@ -12,12 +12,14 @@
  * and accounts for user timezones.
  */
 
-import type { PrismaClient } from "@prisma/client";
+import { NotificationDeliveryStatus, type PrismaClient } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { logger } from "../utils/logger";
 import { NotificationPreferencesService } from "./notificationPreferencesService";
 import { PushService } from "./pushService";
 import { ClaimInboxService } from "./claimInboxService";
 import type { EmailNotifier } from "./email/emailNotifier";
+import { normalizeNotificationLocale, renderNotification } from "./notificationContent";
 
 export interface DigestUnclaimedItem {
   arenaId: string;
@@ -70,6 +72,12 @@ export interface WeeklyDigest {
 }
 
 export class WeeklyDigestService {
+  private metadataOf(value: Prisma.JsonValue): Prisma.JsonObject {
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value as Prisma.JsonObject
+      : {};
+  }
+
   constructor(
     private readonly prisma: PrismaClient,
     private readonly prefsService?: NotificationPreferencesService,
@@ -161,7 +169,10 @@ export class WeeklyDigestService {
     if (hostedArenas.length > 0) {
       hostSummary = {
         arenasHosted: hostedArenas.length,
-        totalParticipants: hostedArenas.reduce((acc, a) => acc + ((a as any).maxPlayers ?? 0), 0),
+        totalParticipants: hostedArenas.reduce((acc, a) => {
+          const maxPlayers = this.metadataOf(a.metadata).maxPlayers;
+          return acc + (typeof maxPlayers === "number" ? maxPlayers : 0);
+        }, 0),
         feesCollected: "0.00",
       };
     }
@@ -212,12 +223,15 @@ export class WeeklyDigestService {
         change: 0,
       },
       ...(hostSummary ? { hostSummary } : {}),
-      recommendedArenas: recommendedArenas.map((a) => ({
-        id: a.id,
-        name: (a as any).name ?? `Arena ${a.id.slice(0, 8)}`,
-        entryFee: (a as any).entryFee ?? 0,
-        stakeToken: (a as any).stakeToken ?? "USDC",
-      })),
+      recommendedArenas: recommendedArenas.map((a) => {
+        const metadata = this.metadataOf(a.metadata);
+        return {
+          id: a.id,
+          name: typeof metadata.name === "string" ? metadata.name : `Arena ${a.id.slice(0, 8)}`,
+          entryFee: typeof metadata.entryFee === "number" ? metadata.entryFee : 0,
+          stakeToken: typeof metadata.stakeToken === "string" ? metadata.stakeToken : "USDC",
+        };
+      }),
     };
   }
 
@@ -248,7 +262,7 @@ export class WeeklyDigestService {
           userId: digest.userId,
           type: "round", // mapped or type
           channel: "in_app",
-          status: "delivered",
+          status: NotificationDeliveryStatus.delivered,
           dedupeKey,
           sentAt: new Date(),
         },
@@ -280,15 +294,22 @@ export class WeeklyDigestService {
 
     // 3. Push delivery if enabled
     if (prefs?.pushEnabled && this.pushService) {
+      const locale = normalizeNotificationLocale(prefs.emailLocale);
       const unclaimedMsg =
         digest.unclaimedFunds.count > 0
-          ? ` • ${digest.unclaimedFunds.count} unclaimed prize(s)`
+          ? locale === "es"
+            ? ` • ${digest.unclaimedFunds.count} premio(s) sin reclamar`
+            : ` • ${digest.unclaimedFunds.count} unclaimed prize(s)`
           : "";
-      const body = `${digest.results.gamesPlayed} games played, ${digest.results.gamesWon} wins${unclaimedMsg}.`;
+      const body = `${renderNotification(locale, "digest.body", {
+        gamesPlayed: digest.results.gamesPlayed,
+        gamesWon: digest.results.gamesWon,
+        unclaimed: unclaimedMsg,
+      })}.`;
 
       try {
-        await (this.pushService as any).sendPushToUser(digest.userId, {
-          title: "Your Weekly Arena Digest",
+        await this.pushService.sendPushToUser(digest.userId, {
+          title: renderNotification(locale, "digest.title"),
           body,
           url: "/dashboard",
           tag: dedupeKey,
@@ -307,14 +328,25 @@ export class WeeklyDigestService {
   async runWeeklyDigestBatch(options: {
     batchSize?: number;
     throttleMs?: number;
+    concurrency?: number;
     now?: Date;
   } = {}): Promise<{ processed: number; sent: number; skipped: number }> {
-    const { batchSize = 50, throttleMs = 100, now = new Date() } = options;
+    const { batchSize = 50, throttleMs = 100, concurrency = 10, now = new Date() } = options;
 
     const weekEnd = now;
     const weekStart = new Date(now.getTime() - 7 * 86_400_000);
+    const weekKey = weekStart.toISOString().slice(0, 10);
 
-    let skip = 0;
+    let lastUserId: string | undefined;
+    try {
+      const checkpoint = await this.prisma.weeklyDigestCheckpoint.findUnique({
+        where: { weekStart: weekKey },
+      });
+      lastUserId = checkpoint?.lastUserId ?? undefined;
+    } catch {
+      lastUserId = undefined;
+    }
+
     let processed = 0;
     let sent = 0;
     let skipped = 0;
@@ -322,29 +354,39 @@ export class WeeklyDigestService {
     while (true) {
       const users = await this.prisma.user.findMany({
         take: batchSize,
-        skip,
+        where: lastUserId ? { id: { gt: lastUserId } } : undefined,
         orderBy: { id: "asc" },
       });
 
       if (users.length === 0) break;
 
-      for (const user of users) {
-        processed++;
-        const digest = await this.buildUserDigest(user.id, weekStart, weekEnd);
-        if (!digest) {
-          skipped++;
-          continue;
+      let index = 0;
+      const workers = Array.from({ length: Math.min(concurrency, users.length) }, async () => {
+        while (index < users.length) {
+          const user = users[index++];
+          processed++;
+          const digest = await this.buildUserDigest(user.id, weekStart, weekEnd);
+          if (!digest) {
+            skipped++;
+            continue;
+          }
+          const delivered = await this.deliverDigest(digest);
+          if (delivered) sent++;
+          else skipped++;
         }
+      });
+      await Promise.all(workers);
 
-        const delivered = await this.deliverDigest(digest);
-        if (delivered) {
-          sent++;
-        } else {
-          skipped++;
-        }
+      lastUserId = users[users.length - 1]?.id;
+      try {
+        await this.prisma.weeklyDigestCheckpoint.upsert({
+          where: { weekStart: weekKey },
+          create: { weekStart: weekKey, lastUserId },
+          update: { lastUserId },
+        });
+      } catch (err) {
+        logger.warn({ err }, "Weekly digest checkpoint could not be persisted");
       }
-
-      skip += batchSize;
 
       if (throttleMs > 0 && users.length === batchSize) {
         await new Promise((resolve) => setTimeout(resolve, throttleMs));

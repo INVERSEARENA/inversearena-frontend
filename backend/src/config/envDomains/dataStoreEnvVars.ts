@@ -26,5 +26,19 @@ export const dataStoreEnvVars = {
     default: "redis://localhost:6379",
     secret: true,
     schema: url,
-  }
+  },
+  PROCESS_ROLE: {
+    section: "Data stores",
+    description: "What this process runs; picks its database pool defaults.",
+    default: "API",
+    schema: z.enum(["API", "WORKER", "RECONCILER", "BACKFILL", "MIGRATION"]),
+  },
+  DB_POOL_SIZE: { section: "Data stores", description: "Overrides the role's Prisma connection limit.", schema: int(1) },
+  DB_POOL_TIMEOUT: { section: "Data stores", description: "Overrides the role's Prisma pool timeout, in seconds.", schema: int(1) },
+  DB_CONNECTION_TIMEOUT: {
+    section: "Data stores",
+    description: "Prisma connection timeout, in seconds.",
+    default: "10",
+    schema: int(1),
+  },
 } satisfies Record<string, EnvVarSpec>;
