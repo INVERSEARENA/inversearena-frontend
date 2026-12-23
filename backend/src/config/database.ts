@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger";
 import { z } from "zod";
 import { env } from "./env";
 
@@ -121,10 +122,10 @@ export function validatePgBouncerMode(url: string): void {
     urlObj.searchParams.has("pgbouncer");
 
   if (isPgBouncer) {
-    console.warn("[Database] Detected PgBouncer connection:");
-    console.warn("  - Transaction pooling mode is assumed");
-    console.warn("  - LISTEN/NOTIFY will not work (requires session mode)");
-    console.warn("  - Prepared statements are transaction-scoped");
-    console.warn("  - SET commands won't persist across transactions");
+    logger.warn("[Database] Detected PgBouncer connection:");
+    logger.warn("  - Transaction pooling mode is assumed");
+    logger.warn("  - LISTEN/NOTIFY will not work (requires session mode)");
+    logger.warn("  - Prepared statements are transaction-scoped");
+    logger.warn("  - SET commands won't persist across transactions");
   }
 }

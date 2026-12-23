@@ -32,6 +32,7 @@ import { classifyFreshness, type OracleReading } from "./oracleFreshnessService"
 import { redis } from "../cache/redisClient";
 import { logger } from "../utils/logger";
 import type { PaymentService } from "./paymentService";
+import { BoundedCache } from "../utils/boundedCache";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -89,7 +90,11 @@ interface ComponentStateCache {
 const FLAP_WINDOW_MS = 60_000; // 60 seconds
 const FLAP_THRESHOLD = 3; // 3 transitions within the window = flapping
 
-const componentCache = new Map<string, ComponentStateCache>();
+const componentCache = new BoundedCache<string, ComponentStateCache>({
+  maxEntries: 128,
+  ttlMs: 5 * 60_000,
+  name: "status-aggregator",
+});
 
 function trackFlapping(
   component: string,

@@ -6,6 +6,7 @@ import {
   contractMetadataLookupDuration,
 } from "../utils/metrics";
 import { logger } from "../utils/logger";
+import { BoundedCache } from "../utils/boundedCache";
 
 export type MetadataClass = "immutable" | "version_scoped" | "mutable";
 
@@ -69,7 +70,7 @@ const DEFAULT_MAX_ENTRIES = 1000;
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours for immutable data
 
 export class ContractMetadataCache {
-  private memoryCache = new Map<string, CachedMetadataEntry>();
+  private memoryCache: BoundedCache<string, CachedMetadataEntry>;
   private inFlightRequests = new Map<string, Promise<any>>();
   private readonly maxEntries: number;
   private readonly ttlMs: number;
@@ -77,6 +78,11 @@ export class ContractMetadataCache {
   constructor(options: { maxEntries?: number | undefined; ttlMs?: number | undefined } = {}) {
     this.maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
+    this.memoryCache = new BoundedCache<string, CachedMetadataEntry>({
+      maxEntries: this.maxEntries,
+      ttlMs: this.ttlMs,
+      name: "contract-metadata",
+    });
   }
 
   buildCanonicalKey(identity: CanonicalContractIdentity): string {
@@ -150,12 +156,6 @@ export class ContractMetadataCache {
         const fetchedData = await fetcher();
         const checksum = this.computeChecksum(fetchedData);
 
-        // Enforce bounded cache size
-        if (this.memoryCache.size >= this.maxEntries) {
-          const oldestKey = this.memoryCache.keys().next().value;
-          if (oldestKey) this.memoryCache.delete(oldestKey);
-        }
-
         const entry: CachedMetadataEntry<T> = {
           key,
           identity,
@@ -191,7 +191,7 @@ export class ContractMetadataCache {
 
     const targets = new Set(contractIds);
     let count = 0;
-    for (const [key, entry] of this.memoryCache.entries()) {
+    for (const [key, entry] of this.memoryCache.entriesSnapshot()) {
       if (targets.has(entry.identity.contractId)) {
         this.memoryCache.delete(key);
         count++;
@@ -220,15 +220,15 @@ export class ContractMetadataCache {
   }
 
   size(): number {
-    return this.memoryCache.size;
+    return this.memoryCache.metrics().size;
   }
 
   getEntry(key: string): CachedMetadataEntry | undefined {
-    return this.memoryCache.get(key);
+    return this.memoryCache.peek(key);
   }
 
   setCorruptedEntryForTest(key: string, badData: any): void {
-    const entry = this.memoryCache.get(key);
+    const entry = this.memoryCache.peek(key);
     if (entry) {
       entry.data = badData;
     }

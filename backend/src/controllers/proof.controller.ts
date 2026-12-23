@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger";
 /**
  * Proof Bundle and Dispute Evidence Controller
  */
@@ -63,7 +64,7 @@ export class ProofController {
         data: bundle,
       });
     } catch (error: any) {
-      console.error('[ProofController] Error getting proof bundle:', error);
+      logger.error('[ProofController] Error getting proof bundle:', error);
       res.status(500).json({
         success: false,
         error: error.message,
@@ -100,7 +101,7 @@ export class ProofController {
         data: evidence,
       });
     } catch (error: any) {
-      console.error('[ProofController] Error getting dispute evidence:', error);
+      logger.error('[ProofController] Error getting dispute evidence:', error);
       res.status(500).json({
         success: false,
         error: error.message,
@@ -156,7 +157,7 @@ export class ProofController {
         },
       });
     } catch (error: any) {
-      console.error('[ProofController] Error triggering proof generation:', error);
+      logger.error('[ProofController] Error triggering proof generation:', error);
       res.status(500).json({
         success: false,
         error: error.message,
@@ -180,7 +181,7 @@ export class ProofController {
         message: `Proofs invalidated for round ${roundId}`,
       });
     } catch (error: any) {
-      console.error('[ProofController] Error invalidating proofs:', error);
+      logger.error('[ProofController] Error invalidating proofs:', error);
       res.status(500).json({
         success: false,
         error: error.message,
@@ -202,7 +203,7 @@ export class ProofController {
         data: stats,
       });
     } catch (error: any) {
-      console.error('[ProofController] Error getting stats:', error);
+      logger.error('[ProofController] Error getting stats:', error);
       res.status(500).json({
         success: false,
         error: error.message,

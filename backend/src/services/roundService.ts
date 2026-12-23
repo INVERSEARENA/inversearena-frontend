@@ -304,7 +304,7 @@ export class RoundService {
           },
         );
 
-        console.info(
+        logger.info(
           `[roundService] resolve_round poll attempt=${attempt + 1}/${maxPolls} ` +
           `status=${status.status} elapsed=${elapsed}ms hash=${hash}`,
         );

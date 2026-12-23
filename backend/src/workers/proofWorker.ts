@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger";
 /**
  * Proof Generation Worker
  * 
@@ -30,14 +31,14 @@ export function startProofWorker(
   const storage = new ProofStorageService();
   const proofs = new ProofService(prisma, storage);
 
-  console.log(`[ProofWorker] Starting with concurrency: ${concurrency}`);
+  logger.info(`[ProofWorker] Starting with concurrency: ${concurrency}`);
 
   const worker = new Worker<ProofGenerationJob>(
     PROOF_QUEUE,
     async (job: Job<ProofGenerationJob>): Promise<ProofGenerationResult> => {
       const { roundId, arenaId, roundNumber, trigger } = job.data;
 
-      console.log(
+      logger.info(
         `[ProofWorker] Processing job ${job.id}: round=${roundId}, trigger=${trigger}`
       );
 
@@ -60,14 +61,14 @@ export function startProofWorker(
           totalSize: stats.totalSize,
         };
 
-        console.log(
+        logger.info(
           `[ProofWorker] Completed job ${job.id}: ` +
             `generated ${result.artifactCount} artifacts in ${generationTimeMs}ms`
         );
 
         return result;
       } catch (error: any) {
-        console.error(`[ProofWorker] Job ${job.id} failed:`, error.message);
+        logger.error(`[ProofWorker] Job ${job.id} failed:`, error.message);
         throw error;
       }
     },
@@ -79,7 +80,7 @@ export function startProofWorker(
 
   // Handle completed jobs
   worker.on('completed', (job: Job<ProofGenerationJob>, result: ProofGenerationResult) => {
-    console.log(
+    logger.info(
       `[ProofWorker] Job ${job.id} completed: ` +
         `${result.artifactCount} artifacts, ${result.generationTimeMs}ms`
     );
@@ -91,12 +92,12 @@ export function startProofWorker(
 
     const maxAttempts = job.opts.attempts ?? 1;
     if (job.attemptsMade >= maxAttempts) {
-      console.error(
+      logger.error(
         `[ProofWorker] Job ${job.id} failed permanently after ${maxAttempts} attempts:`,
         err.message
       );
     } else {
-      console.warn(
+      logger.warn(
         `[ProofWorker] Job ${job.id} failed (attempt ${job.attemptsMade}/${maxAttempts}):`,
         err.message
       );
@@ -105,7 +106,7 @@ export function startProofWorker(
 
   // Handle errors
   worker.on('error', (err: Error) => {
-    console.error('[ProofWorker] Worker error:', err.message);
+    logger.error('[ProofWorker] Worker error:', err.message);
   });
 
   return worker;

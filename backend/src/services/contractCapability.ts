@@ -38,6 +38,7 @@ import {
 } from "../utils/metrics";
 import { getChainReaders } from "./chain";
 import { contractMetadataCache, type InvalidationReason } from "./contractMetadataCache";
+import { BoundedCache } from "../utils/boundedCache";
 
 export type ContractKind = "arena" | "factory" | "payout" | "staking";
 
@@ -130,7 +131,11 @@ interface NegotiatedCapability {
   fetchedAt: number;
 }
 
-const cache = new Map<string, NegotiatedCapability>();
+const cache = new BoundedCache<string, NegotiatedCapability>({
+  maxEntries: 5_000,
+  ttlMs: CACHE_TTL_MS,
+  name: "contract-capability",
+});
 let breakerOverride: CircuitBreaker | null = null;
 let versionReaderOverride: ((contractId: string) => Promise<number>) | null = null;
 

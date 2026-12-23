@@ -1,3 +1,4 @@
+import { logger } from "../utils/logger";
 /**
  * Content-Addressed Proof Artifact Storage
  * 
@@ -87,7 +88,7 @@ export class ProofStorageService {
       // Fallback to memory storage
       return this.memoryStorage.get(hash) || null;
     } catch (error) {
-      console.error('[ProofStorage] Error retrieving artifact:', error);
+      logger.error('[ProofStorage] Error retrieving artifact:', error);
       return this.memoryStorage.get(hash) || null;
     }
   }
@@ -139,9 +140,9 @@ export class ProofStorageService {
       
       // Note: artifacts remain in storage (content-addressed)
       // but are no longer indexed, so won't be found
-      console.log(`[ProofStorage] Invalidated artifacts for round ${roundId}`);
+      logger.info(`[ProofStorage] Invalidated artifacts for round ${roundId}`);
     } catch (error) {
-      console.error('[ProofStorage] Error invalidating round:', error);
+      logger.error('[ProofStorage] Error invalidating round:', error);
     }
   }
 
@@ -184,7 +185,7 @@ export class ProofStorageService {
       // Store in Redis with long TTL for settled rounds
       await cache.set(key, artifact, this.DEFAULT_TTL);
     } catch (error) {
-      console.warn('[ProofStorage] Redis unavailable, using memory storage');
+      logger.warn('[ProofStorage] Redis unavailable, using memory storage');
     }
 
     // Always store in memory as fallback
@@ -207,7 +208,7 @@ export class ProofStorageService {
     try {
       await cache.set(indexKey, hash, this.DEFAULT_TTL);
     } catch (error) {
-      console.warn('[ProofStorage] Failed to index artifact');
+      logger.warn('[ProofStorage] Failed to index artifact');
     }
   }
 

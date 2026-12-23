@@ -40,6 +40,7 @@ import {
   dashboardBootstrapSectionFailures,
   dashboardBootstrapSectionCache,
 } from "../utils/metrics";
+import { BoundedCache } from "../utils/boundedCache";
 
 export type SectionState = "ok" | "unavailable" | "stale";
 
@@ -127,7 +128,16 @@ interface CachedSection {
   ledger: number | null;
 }
 
-const sectionCache = new Map<string, CachedSection>();
+/**
+ * Process-local section cache. Keys are `userId:section` for wallet-private
+ * sections and `public:section` for the platform section, so a wallet's data
+ * can never be served to another principal.
+ */
+const sectionCache = new BoundedCache<string, CachedSection>({
+  maxEntries: MAX_CACHED_SECTIONS,
+  ttlMs: SECTION_CACHE_TTL_MS,
+  name: "dashboard-bootstrap",
+});
 const inFlight = new Map<string, Promise<CachedSection>>();
 
 export function resetSectionCacheForTest(): void {
@@ -137,11 +147,7 @@ export function resetSectionCacheForTest(): void {
 
 /** O(1) insert; Map order makes the first key the least recently written. */
 function remember(key: string, entry: CachedSection): void {
-  sectionCache.delete(key);
   sectionCache.set(key, entry);
-  if (sectionCache.size > MAX_CACHED_SECTIONS) {
-    sectionCache.delete(sectionCache.keys().next().value!);
-  }
 }
 
 /** Resolves to `onTimeout()` if the promise has not settled within `ms`. */
